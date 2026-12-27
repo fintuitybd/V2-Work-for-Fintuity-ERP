@@ -4,7 +4,7 @@
 // module can call JSON.stringify on poisha values (snapshots, audit exports, clipboard payloads).
 //
 // The public marketing site and the authenticated application are separate lazy entries. A visitor
-// on `/` never downloads the workspaces, providers, ledger engine or any financial screen; the
+// on `/` never downloads the workstations, providers or any financial screen; the
 // app entry is fetched only for `/app` and the authentication routes.
 import './core/money';
 import '@fontsource-variable/inter';
@@ -21,6 +21,9 @@ import { getRootRecoveryCopy } from './core/rootRecovery';
 const APP_ROUTE_PREFIXES = [
   '/app',
   '/login',
+  '/sandbox',
+  '/demo',
+  '/evaluation',
   '/forgot-password',
   '/reset-password',
   '/accept-invitation',

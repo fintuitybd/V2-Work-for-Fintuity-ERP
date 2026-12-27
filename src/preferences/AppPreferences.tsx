@@ -6,7 +6,7 @@
 //
 // Preferences are written to a dedicated localStorage key; no ledger, journal or document data is
 // ever stored here. When `applyDocument` is false the provider leaves the document theme/lang
-// attributes alone, which lets the isolated demo shell keep its own presentation state.
+// attributes alone for embedded renders and tests.
 
 import {
   createContext,
@@ -85,7 +85,7 @@ export function AppPreferencesProvider({
   applyDocument = true,
 }: {
   children: ReactNode;
-  /** The isolated demo shell owns the document attributes; production sets them here. */
+  /** Set document-level language and theme attributes when mounted in the app. */
   applyDocument?: boolean;
 }) {
   const [state, setState] = useState<AppPreferences>(initialState);

@@ -2,7 +2,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from '../config.ts';
 import { AppError } from '../errors.ts';
-import { withTenantContext, withTransaction } from '../db/transaction.ts';
+import { withTenantContext } from '../db/transaction.ts';
 import { parseInput } from '../validation.ts';
 import { buildMeResponse, listAccessibleCompanies, loadMemberships } from '../auth/access.ts';
 import {
@@ -27,8 +27,8 @@ import {
   rotateCsrfToken,
   sessionCookieHeader,
   setSessionActiveCompany,
-  type SessionUserRow,
 } from '../auth/session.ts';
+import { enabledSandbox, isSandboxIdentity, loadSandboxIdentity } from '../auth/sandbox.ts';
 import { hashEmail, normaliseEmail, truncateUserAgent } from '../auth/tokens.ts';
 
 const emailSchema = z.string().trim().min(3).max(320).email();
@@ -54,7 +54,7 @@ const acceptInvitationSchema = z.object({
   name: z.string().trim().min(1).max(200).optional(),
   password: passwordSchema.optional(),
 });
-const activeCompanySchema = z.object({ companyId: z.string().uuid() });
+const activeCompanySchema = z.object({ companyId: z.string().uuid(), requireExplicitScope: z.boolean().optional() });
 const sessionParamsSchema = z.object({ sessionId: z.string().uuid() });
 
 export interface AuthRoutesOptions {
@@ -106,6 +106,9 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
       config.authRateLimitWindowMinutes,
     );
 
+    if (isSandboxIdentity(email)) {
+      throw new AppError(401, 'INVALID_CREDENTIALS', 'The email or password is incorrect.');
+    }
     const result = await loginWithPassword(
       app.db,
       config,
@@ -129,12 +132,8 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
   });
 
   app.post('/auth/sandbox-login', { config: { auth: { mode: 'public' } } }, async (request, reply) => {
-    const processNodeEnv = (process.env.NODE_ENV ?? '').trim().toLowerCase();
-    if (
-      config.nodeEnv === 'production' ||
-      processNodeEnv === 'production' ||
-      process.env.ALLOW_SANDBOX_LOGIN !== 'true'
-    ) {
+    const sandbox = enabledSandbox(config);
+    if (!sandbox) {
       throw new AppError(403, 'SANDBOX_LOGIN_DISABLED', 'Sandbox login is disabled in this environment.');
     }
 
@@ -146,91 +145,53 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
       config.authRateLimitWindowMinutes,
     );
 
-    const userResult = await app.db.query<{
-      id: string;
-      email: string;
-      name: string;
-      status: string;
-      email_verified_at: Date | null;
-      last_login_at: Date | null;
-      created_at: Date;
-    }>(
-      `SELECT id, email, name, status, email_verified_at, last_login_at, created_at
-         FROM users
-        WHERE lower(email) = 'admin@fintuity.local' AND status = 'ACTIVE'
-        LIMIT 1`,
-    );
-    const row = userResult.rows[0];
-    if (!row) {
-      throw new AppError(404, 'SANDBOX_ACCOUNT_NOT_FOUND', 'Sandbox account is not provisioned.');
-    }
-
-    const userRow: SessionUserRow = {
-      id: row.id,
-      email: row.email,
-      name: row.name,
-      status: row.status,
-      emailVerifiedAt: row.email_verified_at,
-      lastLoginAt: row.last_login_at,
-      createdAt: row.created_at,
-    };
-
-    const memberships = await loadMemberships(app.db, userRow.id);
-    const companies = await listAccessibleCompanies(app.db, userRow.id);
-    const activeCompany = companies[0] ?? null;
     const userAgent = truncateUserAgent(request.headers['user-agent']);
-
-    const runSandboxTx = <T>(fn: Parameters<typeof withTransaction<T>>[1]) =>
-      activeCompany
-        ? withTenantContext(app.db, { companyId: activeCompany.id, organisationId: activeCompany.organisationId }, fn)
-        : withTransaction(app.db, fn);
-
-    const { issued, lastLoginAt } = await runSandboxTx(async (client) => {
-      const updated = await client.query<{ last_login_at: Date }>(
-        `UPDATE users
+    const { issued, user, memberships, companies } = await withTenantContext(
+      app.db,
+      { companyId: sandbox.companyId, organisationId: sandbox.organisationId },
+      async (client) => {
+        const { user, memberships, companies, company: activeCompany } = await loadSandboxIdentity(client, config);
+        const updated = await client.query<{ last_login_at: Date }>(
+          `UPDATE users
             SET last_login_at = now()
           WHERE id = $1
           RETURNING last_login_at`,
-        [userRow.id],
-      );
-      const issuedSession = await issueSession(
-        client,
-        {
-          userId: userRow.id,
+          [user.id],
+        );
+        const issuedSession = await issueSession(
+          client,
+          {
+            userId: user.id,
+            ip: request.ip,
+            userAgent,
+            activeOrganisationId: activeCompany.organisationId,
+            activeCompanyId: activeCompany.id,
+          },
+          config,
+        );
+        await writeAuditEvent(client, {
+          action: 'auth.sandbox_login.succeeded',
+          entityType: 'session',
+          entityId: issuedSession.session.id,
+          actorUserId: user.id,
+          sessionId: issuedSession.session.id,
+          organisationId: activeCompany.organisationId,
+          companyId: activeCompany.id,
           ip: request.ip,
           userAgent,
-          activeOrganisationId: activeCompany?.organisationId ?? null,
-          activeCompanyId: activeCompany?.id ?? null,
-        },
-        config,
-      );
-      await writeAuditEvent(client, {
-        action: 'auth.sandbox_login.succeeded',
-        entityType: 'session',
-        entityId: issuedSession.session.id,
-        actorUserId: userRow.id,
-        sessionId: issuedSession.session.id,
-        organisationId: activeCompany?.organisationId ?? null,
-        companyId: activeCompany?.id ?? null,
-        ip: request.ip,
-        userAgent,
-        requestId: request.id,
-      });
-      return {
-        issued: issuedSession,
-        lastLoginAt: updated.rows[0]?.last_login_at ?? new Date(),
-      };
-    });
+          requestId: request.id,
+        });
+        return {
+          issued: issuedSession,
+          user: { ...user, lastLoginAt: updated.rows[0]?.last_login_at ?? new Date() },
+          memberships,
+          companies,
+        };
+      },
+    );
 
     setSessionCookies(reply, config, issued);
-    return buildMeResponse(
-      { ...userRow, lastLoginAt },
-      memberships,
-      companies,
-      issued.session,
-      activeCompany?.id ?? null,
-      config.pilotScopeProfile,
-    );
+    return buildMeResponse(user, memberships, companies, issued.session, sandbox.companyId, config.pilotScopeProfile);
   });
 
   app.post('/auth/logout', { config: { auth: { mode: 'session' } } }, async (request, reply) => {
@@ -369,6 +330,9 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
   });
 
   app.post('/auth/invitations/accept', { config: { auth: { mode: 'optional' } } }, async (request, reply) => {
+    if (request.auth && isSandboxIdentity(request.auth.user.email)) {
+      throw new AppError(403, 'SANDBOX_SCOPE_INVALID', 'Sandbox sessions cannot join another workspace.');
+    }
     const body = parseInput(acceptInvitationSchema, request.body);
     await rateLimitOrThrow(
       reply,
@@ -504,11 +468,18 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
   app.post('/auth/active-company', { config: { auth: { mode: 'session' } } }, async (request) => {
     const auth = getAuth(request);
     const body = parseInput(activeCompanySchema, request.body);
-    return selectActiveCompany(app.db, auth.user.id, auth.session.id, body.companyId, {
-      ip: request.ip,
-      userAgent: truncateUserAgent(request.headers['user-agent']),
-      requestId: request.id,
-      sessionId: auth.session.id,
-    });
+    return selectActiveCompany(
+      app.db,
+      auth.user.id,
+      auth.session.id,
+      body.companyId,
+      {
+        ip: request.ip,
+        userAgent: truncateUserAgent(request.headers['user-agent']),
+        requestId: request.id,
+        sessionId: auth.session.id,
+      },
+      body.requireExplicitScope,
+    );
   });
 };

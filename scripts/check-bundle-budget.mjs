@@ -1,8 +1,6 @@
 // Performance budget gate for the production build. Run after `npm run build`.
 //
-// Budgets are gzip transfer sizes for JavaScript/CSS chunks. The demo shell is intentionally large
-// and is never loaded by server-backed mode; it still has a ceiling so demo-only work cannot grow
-// without a review. The XLSX parser is lazy and only downloads when an import/export is opened.
+// Budgets are gzip transfer sizes for JavaScript/CSS chunks. The XLSX parser is lazy and only downloads when an import/export is opened.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -21,7 +19,6 @@ const budgets = [
   { pattern: /^xlsx(?:Engine)?-.*\.js$/, label: 'lazy XLSX engine', maxKb: 160 },
   { pattern: /^pdf-renderer-.*\.js$/, label: 'lazy PDF renderer', maxKb: 150 },
   { pattern: /^pdf\.worker\.min-.*\.mjs$/, label: 'lazy PDF worker', maxKb: 400 },
-  { pattern: /^DemoShell-.*\.js$/, label: 'isolated demo shell', maxKb: 450 },
   { pattern: /^index-.*\.css$/, label: 'application CSS', maxKb: 42 },
   { pattern: /.*\.js$/, label: 'any other JavaScript chunk', maxKb: 60 },
 ];

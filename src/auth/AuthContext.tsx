@@ -1,70 +1,9 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { resetQueryCaches } from '../query/cacheReset';
-import { ApiError, authApi, ALL_SERVER_PERMISSIONS } from './api';
+import { ApiError, authApi } from './api';
 import type { AuthCompany, AuthMembership, AuthUser, MeResponse, PilotScopeProfile, ServerPermission } from './types';
 
-export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
-
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'expired' | 'error';
-
-const DEMO_USER: AuthUser = {
-  id: 'DEMO-OWNER',
-  email: 'demo.owner@example.invalid',
-  name: 'Demo Owner',
-  status: 'ACTIVE',
-  emailVerified: true,
-  emailVerifiedAt: '2026-01-01T00:00:00.000Z',
-  lastLoginAt: '2026-11-02T00:00:00.000Z',
-};
-
-const DEMO_ORGANISATION_ID = 'DEMO-ORG';
-const DEMO_COMPANY_ID = 'DEMO-COMPANY';
-
-const DEMO_MEMBERSHIP: AuthMembership = {
-  membershipId: 'DEMO-MEMBERSHIP',
-  organisationId: DEMO_ORGANISATION_ID,
-  organisationName: 'Apex Group (synthetic demo)',
-  role: 'OWNER',
-  permissions: [...ALL_SERVER_PERMISSIONS],
-};
-
-const DEMO_COMPANY: AuthCompany = {
-  id: DEMO_COMPANY_ID,
-  organisationId: DEMO_ORGANISATION_ID,
-  organisationName: 'Apex Group (synthetic demo)',
-  legalName: 'Apex Group (synthetic demo)',
-  tradeName: 'Apex Demo',
-  entityType: 'PRIVATE_LIMITED',
-  tin: 'DEMO-TIN',
-  bin: 'DEMO-BIN',
-  status: 'ACTIVE',
-  role: 'OWNER',
-  permissions: [...ALL_SERVER_PERMISSIONS],
-  explicitScope: false,
-};
-
-export function createDemoMe(): MeResponse {
-  return {
-    user: DEMO_USER,
-    memberships: [DEMO_MEMBERSHIP],
-    companies: [DEMO_COMPANY],
-    activeCompanyId: DEMO_COMPANY_ID,
-    session: {
-      id: 'DEMO-SESSION',
-      idleExpiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
-      absoluteExpiresAt: new Date(Date.now() + 12 * 3_600_000).toISOString(),
-    },
-  };
-}
 
 interface AuthContextValue {
   status: AuthStatus;
@@ -76,14 +15,13 @@ interface AuthContextValue {
   activeCompany: AuthCompany | null;
   activeMembership: AuthMembership | null;
   hasCompany: boolean;
-  demoMode: boolean;
   pilotScopeProfile: PilotScopeProfile;
   excludedSections: readonly string[];
   login: (email: string, password: string) => Promise<MeResponse>;
   sandboxLogin: () => Promise<MeResponse>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
-  selectCompany: (companyId: string) => Promise<void>;
+  selectCompany: (companyId: string, requireExplicitScope?: boolean) => Promise<void>;
   hasCompanyPermission: (permission: ServerPermission) => boolean;
   hasOrganisationPermission: (permission: ServerPermission) => boolean;
   markExpired: () => void;
@@ -94,20 +32,17 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({
   children,
-  demoModeOverride,
   initialMe,
   initialStatus,
 }: {
   children: ReactNode;
-  /** Test harness override. Production uses the VITE_DEMO_MODE build flag. */
-  demoModeOverride?: boolean;
+  /** Server-render test fixture. Application entry points fetch the session. */
   initialMe?: MeResponse | null;
   initialStatus?: AuthStatus;
 }) {
-  const demoMode = demoModeOverride ?? DEMO_MODE;
-  const initialResolvedMe = demoMode ? (initialMe === undefined ? createDemoMe() : initialMe) : null;
+  const initialResolvedMe = initialMe ?? null;
   const [status, setStatus] = useState<AuthStatus>(
-    initialStatus ?? (demoMode ? (initialMe === null ? 'unauthenticated' : 'authenticated') : 'loading'),
+    initialStatus ?? (initialMe ? 'authenticated' : initialMe === null ? 'unauthenticated' : 'loading'),
   );
   const [me, setMe] = useState<MeResponse | null>(initialResolvedMe);
   const currentUserIdRef = useRef<string | null>(initialResolvedMe?.user.id ?? null);
@@ -121,7 +56,7 @@ export function AuthProvider({
   }, []);
 
   useEffect(() => {
-    if (demoMode || initialStatus !== undefined) return;
+    if (initialMe !== undefined || initialStatus !== undefined) return;
     let cancelled = false;
     const load = async (): Promise<void> => {
       try {
@@ -145,7 +80,7 @@ export function AuthProvider({
     return () => {
       cancelled = true;
     };
-  }, [applyMe, demoMode, initialStatus]);
+  }, [applyMe, initialMe, initialStatus]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -157,58 +92,54 @@ export function AuthProvider({
     return () => window.removeEventListener('fintuity:session-expired', onExpired);
   }, []);
 
-  const login = useCallback(async (email: string, password: string): Promise<MeResponse> => {
-    const response = demoMode ? createDemoMe() : await authApi.login(email, password);
-    resetQueryCaches();
-    applyMe(response);
-    setStatus('authenticated');
-    setError(null);
-    return response;
-  }, [applyMe, demoMode]);
+  const login = useCallback(
+    async (email: string, password: string): Promise<MeResponse> => {
+      const response = await authApi.login(email, password);
+      resetQueryCaches();
+      applyMe(response);
+      setStatus('authenticated');
+      setError(null);
+      return response;
+    },
+    [applyMe],
+  );
 
   const sandboxLogin = useCallback(async (): Promise<MeResponse> => {
-    const response = demoMode ? createDemoMe() : await authApi.sandboxLogin();
+    const response = await authApi.sandboxLogin();
     resetQueryCaches();
     applyMe(response);
     setStatus('authenticated');
     setError(null);
     return response;
-  }, [applyMe, demoMode]);
+  }, [applyMe]);
 
   const logout = useCallback(async (): Promise<void> => {
-    if (!demoMode) {
-      try {
-        await authApi.logout();
-      } catch (caught) {
-        // If the CSRF cookie was lost, rotate it once and retry. Any other failure means the
-        // server session may still be active; do not pretend the user is signed out.
-        if (caught instanceof ApiError && caught.code === 'CSRF_FAILED') {
-          try {
-            await authApi.rotateCsrf();
-            await authApi.logout();
-          } catch (retry) {
-            if (!(retry instanceof ApiError) || (retry.status !== 401 && retry.code !== 'SESSION_EXPIRED')) {
-              throw retry;
-            }
+    try {
+      await authApi.logout();
+    } catch (caught) {
+      // If the CSRF cookie was lost, rotate it once and retry. Any other failure means the
+      // server session may still be active; do not pretend the user is signed out.
+      if (caught instanceof ApiError && caught.code === 'CSRF_FAILED') {
+        try {
+          await authApi.rotateCsrf();
+          await authApi.logout();
+        } catch (retry) {
+          if (!(retry instanceof ApiError) || (retry.status !== 401 && retry.code !== 'SESSION_EXPIRED')) {
+            throw retry;
           }
-        } else if (caught instanceof ApiError && (caught.status === 401 || caught.code === 'SESSION_EXPIRED')) {
-          // Already revoked or expired server-side.
-        } else {
-          throw caught;
         }
+      } else if (caught instanceof ApiError && (caught.status === 401 || caught.code === 'SESSION_EXPIRED')) {
+        // Already revoked or expired server-side.
+      } else {
+        throw caught;
       }
     }
     resetQueryCaches();
     applyMe(null);
     setStatus('unauthenticated');
-  }, [applyMe, demoMode]);
+  }, [applyMe]);
 
   const refresh = useCallback(async (): Promise<void> => {
-    if (demoMode) {
-      applyMe(createDemoMe());
-      setStatus('authenticated');
-      return;
-    }
     try {
       const response = await authApi.me();
       if (currentUserIdRef.current && currentUserIdRef.current !== response.user.id) {
@@ -225,18 +156,18 @@ export function AuthProvider({
         throw caught;
       }
     }
-  }, [applyMe, demoMode]);
+  }, [applyMe]);
 
   const selectCompany = useCallback(
-    async (companyId: string): Promise<void> => {
-      if (demoMode) {
-        setMe((current) => (current ? { ...current, activeCompanyId: companyId } : current));
+    async (companyId: string, requireExplicitScope?: boolean): Promise<void> => {
+      await authApi.setActiveCompany(companyId, requireExplicitScope);
+      if (requireExplicitScope) {
+        applyMe(await authApi.me());
         return;
       }
-      await authApi.setActiveCompany(companyId);
       setMe((current) => (current ? { ...current, activeCompanyId: companyId } : current));
     },
-    [demoMode],
+    [applyMe],
   );
 
   const memberships = useMemo(() => me?.memberships ?? [], [me?.memberships]);
@@ -287,7 +218,6 @@ export function AuthProvider({
       activeCompany,
       activeMembership,
       hasCompany: Boolean(activeCompany),
-      demoMode,
       pilotScopeProfile,
       excludedSections,
       login,
@@ -308,7 +238,6 @@ export function AuthProvider({
       companies,
       activeCompany,
       activeMembership,
-      demoMode,
       pilotScopeProfile,
       excludedSections,
       login,
@@ -331,4 +260,3 @@ export function useAuth(): AuthContextValue {
   if (!value) throw new Error('useAuth must be used inside AuthProvider.');
   return value;
 }
-

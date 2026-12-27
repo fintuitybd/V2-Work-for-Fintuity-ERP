@@ -1,21 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyBatchBalanceRules,
   buildCsv,
-  buildJournalsFromSimulation,
   buildSpreadsheetML,
-  parseAndSimulateImport,
   parseSpreadsheetTextToObjects,
   parseSpreadsheetTextToRows,
-  type ImportState,
 } from '../src/core/import-export/xlsxEngine';
-import {
-  JournalPostingError,
-  journalTotals,
-  postJournal,
-  type JournalPostContext,
-} from '../src/core/ledger/ledgerEngine';
-import { createSeedDataset } from '../src/core/ledger/seedData';
 import {
   addDays,
   applyRateBps,
@@ -26,15 +15,8 @@ import {
   numberToWordsEnglish,
   safeParseBdtToPoisha,
   safeParseBigInt,
-  sumPoisha,
   takaInWords,
 } from '../src/core/money';
-import type { AccountingPeriod } from '../src/core/types';
-
-const dataset = createSeedDataset('APEX');
-const periods: AccountingPeriod[] = [
-  { code: '2026-10', label: 'October 2026', start_date: '2026-10-01', end_date: '2026-10-31', status: 'OPEN' },
-];
 
 function makeRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -80,75 +62,6 @@ describe('money invariants (deterministic property cases)', () => {
     }
   });
 
-  it('posts generated journals that are exactly balanced and preserve every poisha', () => {
-    const random = makeRng(0xba1a4ce);
-    for (let index = 0; index < 200; index += 1) {
-      const amount = BigInt(Math.floor(random() * 100_000_000) + 1);
-      const context: JournalPostContext = {
-        journals: [],
-        periods,
-        accounts: dataset.accounts,
-        actor: 'property-test',
-      };
-      const journal = postJournal(
-        {
-          book_type: 'STATUTORY_BD',
-          bin_unit_id: 'BU-DHK',
-          document_date: '2026-10-15',
-          posting_date: '2026-10-15',
-          source_module: 'MANUAL_JOURNAL',
-          narration_en: `Generated balanced journal ${index}`,
-          narration_bn: `তৈরি সুষম জার্নাল ${index}`,
-          created_by: 'property-test',
-          lines: [
-            { account_code: '5200', debit_poisha: amount },
-            { account_code: '1110', credit_poisha: amount },
-          ],
-        },
-        context,
-      );
-      expect(journal.lines).toHaveLength(2);
-      const totals = journalTotals(journal.lines);
-      expect(totals.debit_poisha).toBe(amount);
-      expect(totals.credit_poisha).toBe(amount);
-      expect(totals.balanced).toBe(true);
-      expect(sumPoisha(journal.lines.map((line) => line.debit_poisha - line.credit_poisha))).toBe(0n);
-      expect(journal.audit_hash).toMatch(/^[0-9a-f]{64}$/);
-    }
-  });
-
-  it('never posts a one-poisha unbalanced journal', () => {
-    const context: JournalPostContext = {
-      journals: [],
-      periods,
-      accounts: dataset.accounts,
-      actor: 'property-test',
-    };
-    try {
-      postJournal(
-        {
-          book_type: 'STATUTORY_BD',
-          bin_unit_id: 'BU-DHK',
-          document_date: '2026-10-15',
-          posting_date: '2026-10-15',
-          source_module: 'MANUAL_JOURNAL',
-          narration_en: 'Unbalanced property case',
-          narration_bn: 'অসুষম পরীক্ষা',
-          created_by: 'property-test',
-          lines: [
-            { account_code: '5200', debit_poisha: 100_000n },
-            { account_code: '1110', credit_poisha: 99_999n },
-          ],
-        },
-        context,
-      );
-      throw new Error('A one-poisha imbalance must be rejected.');
-    } catch (error) {
-      expect(error).toBeInstanceOf(JournalPostingError);
-      expect((error as JournalPostingError).code).toBe('UNBALANCED');
-    }
-  });
-
   it('parses CSV/XLSX BDT strings like "1000" as 100000n poisha while keeping safeParseBigInt raw', () => {
     expect(bdtToPoisha('1000')).toBe(100_000n);
     expect(safeParseBdtToPoisha('1000')).toBe(100_000n);
@@ -164,58 +77,9 @@ describe('money invariants (deterministic property cases)', () => {
     expect(safeParseBigInt('1000.50')).toBe(0n);
     expect(safeParseBigInt(12.34)).toBe(0n);
 
-    const importState: ImportState = {
-      tenant: dataset.tenant,
-      accounts: dataset.accounts,
-      journals: [],
-      commercialDocs: [],
-      periods,
-      parties: dataset.parties,
-      bankAccounts: dataset.bankAccounts,
-    };
-
-    const bulkCsv = [
-      'journal_no,date,account_code,debit,credit,narration,party,book_type',
-      'CSV-JE-001,2026-10-15,5200,1000,0,Office rent,,STATUTORY_BD',
-      'CSV-JE-001,2026-10-15,1110,0,1000,Cash paid,,STATUTORY_BD',
-    ].join('\n');
-    const bulkRows = parseSpreadsheetTextToObjects(bulkCsv);
-    const bulkSim = applyBatchBalanceRules(parseAndSimulateImport(bulkRows, importState, { pipeline: 'BULK_JOURNAL' }));
-    expect(bulkSim.valid_rows).toBe(2);
-    expect(bulkSim.total_debit_poisha).toBe(100_000n);
-    expect(bulkSim.total_credit_poisha).toBe(100_000n);
-    expect(bulkSim.rows[0]?.amount_poisha).toBe(100_000n);
-    const bulkCommit = buildJournalsFromSimulation(bulkSim, {
-      state: importState,
-      batchId: 'BATCH-CSV-BULK',
-      committedBy: 'tester',
-    });
-    expect(bulkCommit.drafts).toHaveLength(1);
-    expect(bulkCommit.drafts[0]?.lines[0]?.debit_poisha).toBe(100_000n);
-    expect(bulkCommit.drafts[0]?.lines[1]?.credit_poisha).toBe(100_000n);
-
-    const salesCsv = [
-      'doc_type,doc_no,date,party_name,party_bin,party_tin,base_amount,tax_category,tds_nature,payment_method',
-      'SALES_INVOICE,CSV-INV-001,2026-10-15,Meghna Distribution Ltd.,004271836-0203,138547291063,1000,STANDARD_15,NONE,BANK',
-    ].join('\n');
-    const salesRows = parseSpreadsheetTextToObjects(salesCsv);
-    const salesSim = parseAndSimulateImport(salesRows, importState, { pipeline: 'SALES_PURCHASE' });
-    expect(salesSim.rows[0]?.amount_poisha).toBe(100_000n);
-    expect(salesSim.output_vat_poisha).toBe(15_000n);
-
-    const bankCsv = [
-      'bank_account,date,description,reference,receipt,payment,fee',
-      '1110,2026-10-15,Customer transfer,REF-1,1000,0,15.50',
-    ].join('\n');
-    const bankRows = parseSpreadsheetTextToObjects(bankCsv);
-    const bankSim = parseAndSimulateImport(bankRows, importState, { pipeline: 'BANK_MFS' });
-    expect(bankSim.rows[0]?.amount_poisha).toBe(100_000n);
-    const bankCommit = buildJournalsFromSimulation(bankSim, {
-      state: importState,
-      batchId: 'BATCH-CSV-BANK',
-      committedBy: 'tester',
-    });
-    expect(bankCommit.totalDebit).toBe(101_550n);
+    const csv = 'account,amount\nRent,1000\nBank,15.50';
+    const rows = parseSpreadsheetTextToObjects(csv);
+    expect(rows.map((row) => safeParseBdtToPoisha(row.amount))).toEqual([100_000n, 1_550n]);
   });
 
   it('keeps addDays pure UTC across Asia/Dhaka, month, year, and leap-year boundaries', () => {

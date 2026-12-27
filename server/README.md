@@ -18,8 +18,7 @@ for high-value documents/journals/payments/reversals, immutable bank/MFS stateme
 deterministic split-aware matching, approved create-GL journals, configurable fee rules,
 prepared/reviewed reconciliation sign-off, company/branch-scoped financial statements, VAT registers,
 draft VAT 9.1, CSV/XLSX/print report export, persisted close runs with evidence and maker-checker,
-suspense resolutions and audit-log CSV export. Payroll and statutory filing remain in the clearly
-labelled synthetic demo or a later phase.
+suspense resolutions and audit-log CSV export. Payroll and the Practice Cockpit use the server API. The [local evaluation guide](../README.md#local-evaluation) explains sandbox isolation.
 
 ## Prerequisites
 
@@ -660,9 +659,7 @@ npm run test:server:integration
   from the same server report, and XLSX/print are audited. Management accounts are labelled unaudited
   and the VAT draft is labelled not filed. Report definitions, statutory line labels and filing
   deadlines remain pending accountant/tax-counsel review.
-- Payroll, the close checklist/sign-off, immutable audit-log viewer and controlled period reopen are
-  Phase 12; Phase 5 only enforces `OPEN`/`CLOSED`/`LOCKED`. Those workspaces remain in the visibly
-  labelled synthetic demo.
+- The Practice Cockpit reads close status for explicit company grants with report permission.
 - Journal line `party_reference`/`party_name` remain descriptive text; the sales AR subledger now
   links invoices, receipts and allocations to the party master. `attachment_reference` stores an
   evidence reference only, not file content; there is no upload/storage adapter yet.

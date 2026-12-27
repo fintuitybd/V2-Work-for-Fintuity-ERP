@@ -295,12 +295,16 @@ export async function selectActiveCompany(
   sessionId: string,
   companyId: string,
   context: AuthContext,
+  requireExplicitScope = false,
 ): Promise<{ companyId: string; organisationId: string }> {
   const company = await resolveCompanyAccess(pool, userId, companyId);
-  if (!company) {
+  if (!company || (requireExplicitScope && !company.explicitScope)) {
     throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
   }
   await withTenantContext(pool, { companyId: company.id, organisationId: company.organisationId }, async (client) => {
+    if (requireExplicitScope && !(await resolveCompanyAccess(client, userId, companyId))?.explicitScope) {
+      throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
+    }
     await client.query(
       `UPDATE sessions
           SET active_organisation_id = $2, active_company_id = $3

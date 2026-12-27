@@ -62,6 +62,7 @@ const LedgerPage = lazy(() => import('../pages/ledger/LedgerPage'));
 const InventoryPage = lazy(() => import('../pages/inventory/InventoryPage'));
 const MasterDataPage = lazy(() => import('../pages/masters/MasterDataPage'));
 const ReportsPage = lazy(() => import('../pages/reports/ReportsPage'));
+const PracticeCockpitPage = lazy(() => import('../pages/practice/PracticeCockpitPage'));
 const ClosePage = lazy(() => import('../pages/close/ClosePage'));
 const AuditLogPage = lazy(() => import('../pages/audit/AuditLogPage'));
 const ComplianceCalendarPage = lazy(() => import('../pages/compliance/ComplianceCalendarPage'));
@@ -80,6 +81,7 @@ const PAGES: Record<SectionKey, LazyExoticComponent<ComponentType>> = {
   INVENTORY: InventoryPage,
   MASTERS: MasterDataPage,
   REPORTS: ReportsPage,
+  PRACTICE: PracticeCockpitPage,
   CLOSE: ClosePage,
   AUDIT: AuditLogPage,
   COMPLIANCE: ComplianceCalendarPage,
@@ -308,6 +310,17 @@ function ShellLayout() {
             menuTriggerRef={menuTriggerRef}
           />
           <main id="main-content" className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-6">
+            {auth.user?.email.toLowerCase().endsWith('@sandbox.invalid') ? (
+              <p
+                role="status"
+                className="mb-4 rounded-md border border-ql-border bg-ql-surface-muted px-3 py-2 text-sm text-ql-ink"
+              >
+                {L(
+                  'Practice sandbox · Use synthetic data only. Other evaluators can see saved changes.',
+                  'অনুশীলন স্যান্ডবক্স · শুধু কৃত্রিম তথ্য ব্যবহার করুন। অন্য পরীক্ষার্থীরা সংরক্ষিত পরিবর্তন দেখতে পারেন।',
+                )}
+              </p>
+            ) : null}
             {legacyRedirect ? <Navigate to={legacyRedirect} replace /> : <Outlet />}
           </main>
           <footer className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2 border-t border-ql-border px-4 py-3 text-[12px] text-ql-ink-muted sm:px-6 lg:px-8">
@@ -431,6 +444,7 @@ const NESTED_SECTION_ROUTES = (
       ))}
     </Route>
     <Route path="compliance" element={<SectionRoute sectionKey="COMPLIANCE" />} />
+    <Route path="practice" element={<SectionRoute sectionKey="PRACTICE" />} />
 
     {/* Settings */}
     <Route path="settings" element={<SettingsLayout />}>

@@ -49,7 +49,7 @@ export function JournalPostingActions({
                 {L('Difference', 'পার্থক্য')}
               </dt>
               <dd
-                className={`mt-1 ql-num text-[16px] font-semibold ${totals.difference === 0n ? 'text-ql-success' : 'text-ql-danger'}`}
+                className={`mt-1 ql-num text-[16px] font-semibold ${totals.difference === 0n ? 'text-ql-success-ink' : 'text-ql-danger-ink'}`}
               >
                 {poishaToBdtString(totals.difference)}
               </dd>

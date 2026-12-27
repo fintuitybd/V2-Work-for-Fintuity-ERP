@@ -1,7 +1,7 @@
 // Rule Pack bd-2026-v1 — the single source of statutory truth for every tax amount in Fintuity Accounting Suite.
 //
-// Nothing in the UI, the AI composer or the workspaces may invent a rate. `evaluateTaxDecision()`
-// reads only this file, and every rule carries its citation and a `[VERIFY]` flag until tax counsel
+// The server tax-pack generator reads this source. Every rule carries a citation and a
+// `[VERIFY]` flag until tax counsel
 // signs the pack off. The 2026 baseline encodes:
 //   • Ordinance No. 38 of 2026 (gazetted 14 Oct 2026, effective 13 Oct 2026) replacing s.64 of the
 //     VAT & SD Act 2012: Mushak 9.1 is due 15 days after each tax period, 20 days for government,
@@ -15,7 +15,7 @@
 //
 // All citations are marked [VERIFY] because the pack is pending tax-counsel sign-off.
 
-import type { RulePack, TaxCategory, TaxDomain, TaxRule, TdsNature } from '../types.ts';
+import type { RulePack, TaxCategory, TaxDomain, TaxRule, TdsNature } from '../../src/core/types.ts';
 
 export const RULE_PACK_VERSION = 'bd-2026-v1';
 

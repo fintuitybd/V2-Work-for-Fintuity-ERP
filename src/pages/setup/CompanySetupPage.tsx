@@ -28,7 +28,7 @@ export default function CompanySetupPage() {
   const companyId = company?.id ?? '';
   const workspace = useQuery({
     queryKey: ['settings', companyId, 'company-setup'],
-    enabled: !!companyId && !auth.demoMode,
+    enabled: !!companyId,
     queryFn: async () => {
       const [onboarding, profile, fiscal, accounts, batches, bank, settings] = await Promise.all([
         setupApi.onboarding(companyId),
@@ -196,22 +196,6 @@ export default function CompanySetupPage() {
       setCompleting(false);
     }
   };
-
-  if (auth.demoMode) {
-    return (
-      <section className="ql-card mx-auto mt-6 max-w-3xl p-6">
-        <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">
-          {L('Company setup', 'কোম্পানি সেটআপ')}
-        </h2>
-        <p className="mt-2 text-[14px] text-ql-ink-muted">
-          {L(
-            'Explore and test freely in this guided preview workspace. Sign in with your live business account whenever you are ready to set up your company.',
-            'এই প্রিভিউ ওয়ার্কস্পেসে নিশ্চিন্তে পরীক্ষা করে দেখুন। আপনার আসল কোম্পানির তথ্য সেটআপ করতে লাইভ অ্যাকাউন্ট দিয়ে সাইন ইন করুন।',
-          )}
-        </p>
-      </section>
-    );
-  }
 
   if (!company) {
     return <CreateCompanyPage />;

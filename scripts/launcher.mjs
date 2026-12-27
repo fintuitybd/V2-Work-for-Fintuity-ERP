@@ -566,7 +566,7 @@ async function main() {
       COOKIE_SECURE: 'false',
       LOG_LEVEL: 'info',
       VITE_API_BASE_URL: '/api/v1',
-      VITE_DEMO_MODE: 'false',
+      VITE_ALLOW_SANDBOX_LOGIN: 'false',
       VITE_PUBLIC_SITE_URL: 'http://localhost:3000',
     };
     const env = { ...defaults, ...existingEnv, ...process.env };

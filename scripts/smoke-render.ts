@@ -1,3 +1,4 @@
+import { createTestMe } from '../tests/helpers/auth';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { createElement, type ReactElement } from 'react';
@@ -71,7 +72,7 @@ const views = [
           MemoryRouter,
           { initialEntries: ['/app/home'] },
           createElement(AuthProvider, {
-            demoModeOverride: true,
+            initialMe: createTestMe(),
             children: createElement(ProductionShell),
           }),
         ),

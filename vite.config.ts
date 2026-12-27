@@ -89,6 +89,12 @@ export default defineConfig(({ mode }) => {
             ) {
               return 'react-vendor';
             }
+            if (id.includes('node_modules/framer-motion/') || id.includes('node_modules/motion-')) {
+              return 'motion-vendor';
+            }
+            if (id.endsWith('/src/shell/navigation.ts')) {
+              return 'navigation';
+            }
             if (id.includes('node_modules/@tanstack/')) {
               return 'tanstack-vendor';
             }

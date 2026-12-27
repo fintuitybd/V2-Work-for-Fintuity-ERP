@@ -2,9 +2,9 @@
 
 Fintuity ERP is a TypeScript/React 18 + Fastify 5 + PostgreSQL 16/17 cloud ERP engineered around an immutable, hash-chained integer minor-unit double-entry general ledger.
 
-The current repository (`36` SQL migrations, `93+` PostgreSQL tables) ships a real server-backed V2 accounting baseline covering authentication & sessions, organisation/company multi-tenancy, company setup, general ledger & fixed assets, master data & multi-warehouse inventory (including Mushak 4.3 manufacturing batches), sales/receivables, purchases/payables (PO, GRN, 3-way matching, Import BOE), treasury & withholding certificates, banking/MFS reconciliation, PDC cheques & petty cash, Bangladesh Labour Act payroll, IFRS 18 financial statements, period close maker-checker, compliance calendar, and append-only audit logging.
+The current repository (`41` SQL migrations, `100+` PostgreSQL tables) ships a real server-backed V2 accounting baseline covering authentication & sessions, organisation/company multi-tenancy, company setup, general ledger & fixed assets, master data & multi-warehouse inventory (including Mushak 4.3 manufacturing batches), sales/receivables, purchases/payables (PO, GRN, 3-way matching, Import BOE), treasury & withholding certificates, banking/MFS reconciliation, PDC cheques & petty cash, Bangladesh Labour Act payroll, IFRS 18 financial statements, period close maker-checker, compliance calendar, and append-only audit logging.
 
-> **Release Status (`NO-GO / HOLD` for live books):** Do not enter real financial or personal production data yet. The repository is actively executing the **World-Stage ERP Transformation Plan** (starting with Phase 00 security/privacy/CI stabilization, PostgreSQL RLS, and the complete **Fintuity Precision OS V3** frontend redesign). Isolated demo mode (`VITE_DEMO_MODE=true`) uses synthetic data only and is scheduled for retirement in Phase 03C in favor of a server-backed sandbox tenant.
+> **Release Status (`NO-GO / HOLD` for live books):** Do not enter real financial or personal production data yet. The repository is actively executing the **World-Stage ERP Transformation Plan** (starting with Phase 00 security/privacy/CI stabilization, PostgreSQL RLS, and the complete **Fintuity Precision OS V3** frontend redesign). Evaluation uses a separate server tenant with synthetic data.
 
 ## Authoritative Architecture & Execution Docs
 
@@ -82,18 +82,21 @@ withholding certificates at `/app/treasury`; Phase 10 adds statement import, mat
 create-GL journals, configurable fees, transfers and reconciliation at `/app/banking`; Phase 11 adds
 selectable management accounts, registers, draft VAT schedules and drill-down at `/app/reports`;
 Phase 12 adds controlled close and suspense resolution at `/app/close` and the append-only audit log
-at `/app/audit`. Payroll and the remaining statutory decisions stay in the clearly labelled demo, and
-the shell does not load demo data in server-backed mode. A company can also be created from the
-organisation menu without deleting or resetting an existing company.
+at `/app/audit`. Payroll and the Practice Cockpit use server data.
+The Practice Cockpit at `/app/practice` lists active company grants only. Organisation-wide
+owner access alone does not populate it. Close details and overdue filings require `VIEW_REPORTS`.
+The service SME pilot hides filing data. Opening a client rechecks the grant before switching.
 
-Isolated demo mode (synthetic data only):
+### Local evaluation
 
-```bash
-VITE_DEMO_MODE=true npm run dev
-```
-
-Demo mode is visibly banner-labelled, uses a synthetic owner, and never calls the real identity API.
-It is not a substitute for the server-backed application.
+In a non-production database create a dedicated organisation with one synthetic company and
+one active, passwordless user whose email ends in `@sandbox.invalid`. Give the user an
+`ACCOUNTANT` membership and one active `company_memberships` grant to that company.
+Set `SANDBOX_ORGANISATION_ID`, `SANDBOX_COMPANY_ID` and `SANDBOX_USER_ID` to their UUIDs.
+Enable `ALLOW_SANDBOX_LOGIN=true` on the API and `VITE_ALLOW_SANDBOX_LOGIN=true` for the frontend.
+Restart both processes, open `/sandbox` and choose **Open practice workspace**.
+Both `/demo` and `/evaluation` redirect here. The API denies entry in production.
+Evaluators share saved data in this tenant. Never enter live records.
 
 ## Identity and access (Phase 3)
 
@@ -179,7 +182,7 @@ Phase 6 adds real-mode master data at `/app/masters` and the inventory subledger
 - party opening items for AR/AP schedules. They are not posted to the GL by this command; they must be
   included in the approved opening-balance batch;
 - real-mode master and inventory screens with search, pagination, validation, deactivation reasons
-  and audit-ready detail. The old `MasterDataModal` remains demo-only.
+  and audit-ready detail.
 
 The Phase 6 migration is `server/migrations/0005_master_data_inventory.up.sql`. Its down migration
 aborts if any stock movement or party opening item exists.
@@ -442,12 +445,10 @@ server-backed work queue the first screen:
   consistent loading, empty, error and permission states. Saved views and column choices contain
   display preferences only;
 - a scoped `.ql-theme` bridge replaces the legacy gradients, glass, tiny uppercase labels and
-  20px card radii in production while leaving the isolated demo shell unchanged. Working text is
+  20px card radii in production. Working text is
   at least 12px, statuses are text plus colour, and dark/high-contrast modes use the same semantic
   tokens;
-- the demo-only payroll, secretarial, practice-cockpit and fake pipeline screens are not imported by
-  the production shell. They remain reachable only through the explicit `VITE_DEMO_MODE=true`
-  synthetic demo.
+- payroll and the client portfolio load through authenticated server routes.
 
 The route-level lazy loading now produces a small `ErpShell` entry and separate page chunks; the
 XLSX engine remains a lazy chunk. Phase 14 does not add a migration.
@@ -467,8 +468,7 @@ Phase 15 adds machine-verifiable release gates without declaring the product pro
   scripts by SHA-256; `npm run check:built-security` re-hashes the built HTML and verifies headers,
   referrer policy and the absence of external font/script origins;
 - `npm run check:secrets` scans tracked files for private keys and provider tokens;
-- `npm run check:bundle` enforces gzip budgets for the entry, auth, shell, page, CSS, lazy XLSX and
-  isolated demo chunks;
+- `npm run check:bundle` enforces gzip budgets for the entry, auth, shell, page, CSS, and lazy XLSX chunks;
 - `npm run drill:backup-restore` creates disposable PostgreSQL databases, applies all migrations, takes
   a custom-format `pg_dump`, restores into a second database and compares the migration ledger, table
   list and every table row count. It requires matching PostgreSQL client/server major versions and
@@ -523,8 +523,8 @@ npm run preview
 | `npm test`                     | Runs the frontend Vitest suite once                                                                 |
 | `npm run test:watch`           | Runs frontend Vitest in watch mode                                                                  |
 | `npm run test:server`          | Runs server unit and integration tests (integration skips without a database)                       |
-| `npm run selfcheck`            | Runs the existing domain self-checks (core ledger, actions, import, gate) through esbuild           |
-| `npm run selfcheck:render`     | Runs the legacy server-render smoke script (known stale; see the baseline)                          |
+| `npm run selfcheck`            | Runs the unit suite and server-render smoke                                                         |
+| `npm run selfcheck:render`     | Runs the server-render smoke for the application                                                    |
 | `npm run check:secrets`        | Scans tracked files for high-confidence secrets                                                     |
 | `npm run check:bundle`         | Enforces gzip bundle budgets on `dist/` after a build                                               |
 | `npm run check:built-security` | Verifies the built CSP hashes, referrer policy and external-origin absence                          |
@@ -534,22 +534,9 @@ npm run preview
 
 `npm run format:check` currently excludes the existing `src/`, `scripts/` and legacy root configuration from formatting. Reformatting them would create a large unrelated diff; a dedicated formatting-only change should widen the gate later. ESLint still analyses all application and script source.
 
-## Existing domain self-checks
-
-The original self-check scripts are preserved unchanged and are now runnable through npm:
-
-- `npm run selfcheck:core` — seed ledger balance, audit chain, subledger reconciliation and financial statements.
-- `npm run selfcheck:actions` — serial allocation, sale/purchase journals, reversal, locked periods, unbalanced journals, unknown accounts and idempotency.
-- `npm run selfcheck:import` — import dry runs, commit safety and audit-pack export.
-- `npm run selfcheck:gate` — consolidated engine gate, including all 25 golden tax vectors.
-
-These scripts are bundled with the esbuild binary already supplied by Vite; they are not part of the application bundle. Generated `.xlsx` audit packs are written under `scripts/` and are git-ignored.
-
-The older `scripts/smoke-render.ts` uses obsolete workspace keys (`cockpit`, `ledger`, …) instead of the current `W01`–`W12` keys, so it fails against the current UI. It is retained for history and labelled in the baseline. The maintained render smoke test is `tests/render-smoke.test.ts`.
-
 ## Environment
 
-The React application reads `VITE_DEMO_MODE` (default `false`) and `VITE_API_BASE_URL` (default
+The React application reads `VITE_ALLOW_SANDBOX_LOGIN` (default `false`) and `VITE_API_BASE_URL` (default
 `/api/v1`). The API reads the variables documented in [`server/README.md`](server/README.md).
 `.env.example` contains non-secret placeholders; copy it to `.env` for local work. `.env`, local
 PostgreSQL data, mail outboxes and dumps are git-ignored. Never commit a secret or production
@@ -557,28 +544,23 @@ connection string.
 
 Fonts are self-hosted from `public/fonts` (Inter and Noto Sans Bengali, SIL OFL 1.1). Offline use falls back to locally available fonts; no external font stylesheet is requested.
 
-## Demo data, persistence and data safety
+## Data safety
 
-- Server-backed mode never loads a browser ledger or demo snapshot. It persists display preferences only and exposes the PostgreSQL-backed company setup, general ledger, master data/inventory, sales/receivables, purchases/payables, treasury/certificates, banking/reconciliation, management reports, controlled close and audit log. Payroll, secretarial and the synthetic practice cockpit remain demo-only.
-- `VITE_DEMO_MODE=true` loads and persists the APEX seed dataset, visibly labelled as synthetic. Demo personas and synthetic parties are defined in `src/core/ledger/seedData.ts`.
-- In demo mode the complete vault snapshot is written to `localStorage` under `ledgervault.v2.vault` and mirrored to IndexedDB database `ledgervault.vaultdb`. The `.vault.json` export/import path is demo-only and is not an accounting-grade backup.
-- A production deployment must leave `VITE_DEMO_MODE=false`. Demo data must never be restored into a real company.
-- Generated audit packs, vault exports and build output are excluded from Git. Never commit real customer or financial data.
+The application no longer reads the browser demo vault. Financial records are stored on the server.
+Keep sandbox login disabled in production. Never commit customer data, exports or backups.
 
 ## Repository layout
 
 ```text
 src/
-  core/                 Pure domain: money, types, ledger, tax engine, IFRS, import/export, storage
+  core/                 Money, types, locales, spreadsheet helpers and display preferences
   auth/                 Auth context, API client, roles, guards
-  context/              VaultProvider and prototype actions
   ledger/               Typed client for the server ledger API
   components/           Shell, commercial and signature UI
   pages/                Auth, account/team, setup, ledger, master-data, inventory, sales, purchases, treasury, banking and reports pages
-  workspaces/           W01–W12 demo workspace views and registry
 server/                 Fastify API, PostgreSQL pool, Drizzle schema and SQL migrations
-scripts/                Legacy domain self-checks and render smoke script
-tests/                  Vitest smoke, golden-suite, seed-ledger and render tests
+scripts/                Operational checks, tax pack generation and render smoke
+tests/                  Vitest unit and render tests
 docs/                   Operational runbooks, user guides, security review, UAT and release checklist
 docker-compose.yml      Local PostgreSQL, migration job and API
 .github/workflows/      GitHub Actions CI
@@ -619,5 +601,5 @@ purchase orders/GRN/three-way matching and the remaining compliance decisions re
 until their phases. Production email delivery is not configured; the current adapter
 writes to a git-ignored local outbox for development and tests. The tax rule pack is still pending
 professional sign-off; sales and purchase posting require a recorded reviewer approval for the exact
-pack version. The demo remains synthetic and isolated. See the master plan for the full gap list and
+pack version. Evaluation requires an isolated tenant. See the master plan for the full gap list and
 phase order.

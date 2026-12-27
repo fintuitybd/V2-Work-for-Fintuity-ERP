@@ -55,8 +55,8 @@ export default function LegalPage() {
         <p>
           {t(
             l(
-              'The optional demo environment uses synthetic browser data and is clearly labelled. It never shares the real identity service, sessions or company records. Do not enter real financial or personal data into demo mode.',
-              'ঐচ্ছিক ডেমো পরিবেশ কৃত্রিম ব্রাউজার ডেটা ব্যবহার করে এবং স্পষ্টভাবে চিহ্নিত। এটি প্রকৃত পরিচয় সেবা, সেশন বা কোম্পানির রেকর্ড ভাগ করে না। ডেমো মোডে বাস্তব আর্থিক বা ব্যক্তিগত তথ্য দেবেন না।',
+              'The optional practice sandbox uses a dedicated server account and company. Other evaluators may see saved changes. Do not enter real financial or personal data into demo mode.',
+              'ঐচ্ছিক অনুশীলন স্যান্ডবক্সে সার্ভারে আলাদা অ্যাকাউন্ট ও কোম্পানি ব্যবহৃত হয়। অন্য পরীক্ষার্থীরা সংরক্ষিত পরিবর্তন দেখতে পারেন। ডেমো মোডে বাস্তব আর্থিক বা ব্যক্তিগত তথ্য দেবেন না।',
             ),
           )}
         </p>

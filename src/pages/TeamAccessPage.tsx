@@ -256,20 +256,6 @@ export default function TeamAccessPage({ initialMembers }: { initialMembers?: Te
     }
   };
 
-  if (auth.demoMode && !initialMembers) {
-    return (
-      <div className="space-y-4">
-        <PageHeader
-          title={L('Team & access', 'টিম ও প্রবেশাধিকার')}
-          description={L(
-            'Team invitations and member changes require a signed-in live workspace. In Preview Workspace mode, user lists stay fixed so you can safely explore.',
-            'টিম আমন্ত্রণ ও সদস্য পরিবর্তনের জন্য সাইন-ইন করা লাইভ ওয়ার্কস্পেস প্রয়োজন। প্রিভিউ ওয়ার্কস্পেস মোডে ব্যবহারকারীর তালিকা স্থির থাকে যাতে আপনি নিরাপদে দেখতে পারেন।',
-          )}
-        />
-      </div>
-    );
-  }
-
   if (!canManage) {
     return (
       <div className="space-y-4">

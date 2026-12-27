@@ -1,5 +1,4 @@
 import { lazy, Suspense } from 'react';
-import { useAuth } from '../../auth/AuthContext';
 import { localized } from '../../core/i18n';
 import { PageHeader } from '../../shell/PageHeader';
 import { ErrorBanner, Notice } from '../setup/setupUi';
@@ -15,15 +14,9 @@ const ReportPrintModal = lazy(async () => {
   return { default: ReportPrintModal };
 });
 
-import { DemoReportPreview } from './DemoReportPreview';
 import { useStatementStudio } from './useStatementStudio';
 
 export default function ReportsPage() {
-  const auth = useAuth();
-  return auth.demoMode ? <DemoReportPreview /> : <StatementStudio />;
-}
-
-function StatementStudio() {
   const {
     auth,
     locale,

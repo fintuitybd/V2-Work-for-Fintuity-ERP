@@ -12,14 +12,14 @@ import { salesCsv, salesSettlementLabel } from '../src/pages/sales/SalesDocument
 import { effectiveSalesVatRate, salesAdjustmentFields } from '../src/pages/sales/InvoiceComposer';
 import { postInlineSalesReceipt } from '../src/pages/sales/InlineReceiptDrawer';
 import { resolveLegacyQueryRedirect, resolveNavigationPath } from '../src/shell/navigation';
-import { createElement, type ComponentType, type ReactNode } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../src/auth/api';
-import { AuthProvider, createDemoMe } from '../src/auth/AuthContext';
+import { AuthProvider } from '../src/auth/AuthContext';
+import { createTestMe } from './helpers/auth';
 import type { MeResponse } from '../src/auth/types';
-import { VaultProvider } from '../src/context/VaultContext';
 import type { StockMovement } from '../src/inventory/api';
 import type { Item, Party, Warehouse } from '../src/masters/api';
 import PayrollPage from '../src/pages/payroll/PayrollPage';
@@ -40,16 +40,6 @@ import { AppPreferencesProvider } from '../src/preferences/AppPreferences';
 import type { GoodsReceivedNote, PurchaseDocument, PurchaseOrder } from '../src/purchases/api';
 import type { SetupAccount } from '../src/setup/api';
 
-const DemoAuthProvider = AuthProvider as ComponentType<{
-  demoModeOverride?: boolean;
-  initialMe?: MeResponse;
-  children?: ReactNode;
-}>;
-const DemoVaultProvider = VaultProvider as ComponentType<{
-  demoMode: boolean;
-  children?: ReactNode;
-}>;
-
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const PARTY_ID = '00000000-0000-4000-8000-000000000101';
 const ITEM_ID = '00000000-0000-4000-8000-000000000201';
@@ -60,18 +50,17 @@ const PO_LINE_ID = '00000000-0000-4000-8000-000000000502';
 const GRN_ID = '00000000-0000-4000-8000-000000000601';
 
 function Providers({ children }: { children: ReactNode }) {
-  return createElement(
-    DemoAuthProvider,
-    { demoModeOverride: true, initialMe: createDemoMe() },
-    createElement(
-      DemoVaultProvider,
-      { demoMode: true },
-      createElement(AppPreferencesProvider, {
-        applyDocument: false,
-        children: createElement(QueryClientProvider, { client: new QueryClient() }, createElement(MemoryRouter, null, children)),
-      }),
-    ),
-  );
+  return createElement(AuthProvider, {
+    initialMe: createTestMe(),
+    children: createElement(AppPreferencesProvider, {
+      applyDocument: false,
+      children: createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(MemoryRouter, null, children),
+      ),
+    }),
+  });
 }
 
 const SUPPLIER: Party = {
@@ -700,22 +689,17 @@ describe('service_sme pilot scope UI defaults & retry guards', () => {
     expect(emptyItemForm().isStockItem).toBe(true);
 
     const smeMe: MeResponse = {
-      ...createDemoMe(),
+      ...createTestMe(),
       pilotScopeProfile: 'service_sme',
     };
     const html = renderToString(
-      createElement(
-        DemoAuthProvider,
-        { demoModeOverride: true, initialMe: smeMe },
-        createElement(
-          DemoVaultProvider,
-          { demoMode: true },
-          createElement(AppPreferencesProvider, {
-            applyDocument: false,
-            children: createElement(MemoryRouter, null, createElement(ItemPanel)),
-          }),
-        ),
-      ),
+      createElement(AuthProvider, {
+        initialMe: smeMe,
+        children: createElement(AppPreferencesProvider, {
+          applyDocument: false,
+          children: createElement(MemoryRouter, null, createElement(ItemPanel)),
+        }),
+      }),
     );
     expect(html.length).toBeGreaterThan(200);
     expect(html).not.toContain('undefined');

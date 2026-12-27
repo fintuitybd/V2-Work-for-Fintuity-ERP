@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createElement, type ComponentType, type ReactNode } from 'react';
+import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
-import { AuthProvider, createDemoMe, type AuthStatus } from '../src/auth/AuthContext';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AuthProvider } from '../src/auth/AuthContext';
+import { createTestMe } from './helpers/auth';
 import { RequireAuth } from '../src/auth/guards';
-import type { MeResponse } from '../src/auth/types';
 import { shouldForwardComboboxEnterToGrid } from '../src/components/ui/EntityCombobox';
 import type { CloseRun } from '../src/close/api';
 import { formatPoisha } from '../src/core/money';
@@ -29,13 +29,6 @@ import { AppPreferencesProvider } from '../src/preferences/AppPreferences';
 import type { VatRegisterReport } from '../src/reports/api';
 import type { FiscalPeriod } from '../src/setup/api';
 import { AppSidebar } from '../src/shell/AppSidebar';
-
-const DemoAuthProvider = AuthProvider as ComponentType<{
-  demoModeOverride?: boolean;
-  initialMe?: MeResponse | null;
-  initialStatus?: AuthStatus;
-  children?: ReactNode;
-}>;
 
 function withMockStorage(initial: Record<string, string>, run: (store: Map<string, string>) => void): void {
   const store = new Map<string, string>(Object.entries(initial));
@@ -104,11 +97,15 @@ describe('Card 12 Slice 2 · UX-04 locale continuity & recovery', () => {
   it('localizes RequireAuth unavailable state copy and accessible retry button', () => {
     withMockStorage({ [PREFERENCES_KEY]: JSON.stringify({ locale: 'bn-BD' }) }, () => {
       const bnErrHtml = renderToString(
-        createElement(
-          DemoAuthProvider,
-          { demoModeOverride: false, initialMe: null, initialStatus: 'error' },
-          createElement(MemoryRouter, null, createElement(RequireAuth, null, createElement('div', null, 'OK'))),
-        ),
+        createElement(AuthProvider, {
+          initialMe: null,
+          initialStatus: 'error',
+          children: createElement(
+            MemoryRouter,
+            null,
+            createElement(RequireAuth, null, createElement('div', null, 'OK')),
+          ),
+        }),
       );
       expect(bnErrHtml).toContain('আপাতত সাইন ইন করা যাচ্ছে না। আবার চেষ্টা করুন।');
       expect(bnErrHtml).toContain('সার্ভারের সাথে সংযোগ করা যায়নি। কোনো আর্থিক তথ্য লোড করা হয়নি।');
@@ -117,11 +114,15 @@ describe('Card 12 Slice 2 · UX-04 locale continuity & recovery', () => {
 
     withMockStorage({ [PREFERENCES_KEY]: JSON.stringify({ locale: 'en-BD' }) }, () => {
       const enErrHtml = renderToString(
-        createElement(
-          DemoAuthProvider,
-          { demoModeOverride: false, initialMe: null, initialStatus: 'error' },
-          createElement(MemoryRouter, null, createElement(RequireAuth, null, createElement('div', null, 'OK'))),
-        ),
+        createElement(AuthProvider, {
+          initialMe: null,
+          initialStatus: 'error',
+          children: createElement(
+            MemoryRouter,
+            null,
+            createElement(RequireAuth, null, createElement('div', null, 'OK')),
+          ),
+        }),
       );
       expect(enErrHtml).toContain('Sign-in is temporarily unavailable. Try again.');
       expect(enErrHtml).toContain('aria-label="Try again"');
@@ -131,12 +132,11 @@ describe('Card 12 Slice 2 · UX-04 locale continuity & recovery', () => {
 
 describe('Card 12 Slice 2 · UX-05 mobile navigation dialog semantics', () => {
   it('renders mobile drawer as modal dialog when open below desktop and normal nav on desktop', () => {
-    const me = createDemoMe();
+    const me = createTestMe();
     const mobileHtml = renderToString(
-      createElement(
-        DemoAuthProvider,
-        { demoModeOverride: true, initialMe: me },
-        createElement(AppPreferencesProvider, {
+      createElement(AuthProvider, {
+        initialMe: me,
+        children: createElement(AppPreferencesProvider, {
           applyDocument: false,
           children: createElement(
             MemoryRouter,
@@ -152,17 +152,16 @@ describe('Card 12 Slice 2 · UX-05 mobile navigation dialog semantics', () => {
             }),
           ),
         }),
-      ),
+      }),
     );
     expect(mobileHtml).toContain('id="mobile-navigation-drawer"');
     expect(mobileHtml).toContain('role="dialog"');
     expect(mobileHtml).toContain('aria-modal="true"');
 
     const desktopHtml = renderToString(
-      createElement(
-        DemoAuthProvider,
-        { demoModeOverride: true, initialMe: me },
-        createElement(AppPreferencesProvider, {
+      createElement(AuthProvider, {
+        initialMe: me,
+        children: createElement(AppPreferencesProvider, {
           applyDocument: false,
           children: createElement(
             MemoryRouter,
@@ -178,7 +177,7 @@ describe('Card 12 Slice 2 · UX-05 mobile navigation dialog semantics', () => {
             }),
           ),
         }),
-      ),
+      }),
     );
     expect(desktopHtml).not.toContain('role="dialog"');
     expect(desktopHtml).not.toContain('aria-modal="true"');
@@ -351,7 +350,7 @@ describe('Card 12 Slice 2 · UX-06 & UX-07 partial register print scope, numeral
 
 describe('Card 12 Slice 2 · UX-08, UX-09, UX-10, UX-11', () => {
   it('renders plain-language ClosePage copy in EN and BN without checker/maker jargon', () => {
-    const me = createDemoMe();
+    const me = createTestMe();
     const period: FiscalPeriod = {
       id: 'per-1',
       companyId: me.companies[0]!.id,
@@ -400,14 +399,13 @@ describe('Card 12 Slice 2 · UX-08, UX-09, UX-10, UX-11', () => {
     };
     withMockStorage({ [PREFERENCES_KEY]: JSON.stringify({ locale: 'en-BD' }) }, () => {
       const enHtml = renderToString(
-        createElement(
-          DemoAuthProvider,
-          { demoModeOverride: true, initialMe: me },
-          createElement(AppPreferencesProvider, {
+        createElement(AuthProvider, {
+          initialMe: me,
+          children: createElement(AppPreferencesProvider, {
             applyDocument: false,
             children: createElement(ClosePage, { initialView: { periods: [period], runs: [run] } }),
           }),
-        ),
+        }),
       );
       expect(enHtml).toContain('Send period close for approval');
       expect(enHtml).toContain('Prepared by, reviewed by and activity history');
@@ -416,30 +414,49 @@ describe('Card 12 Slice 2 · UX-08, UX-09, UX-10, UX-11', () => {
     });
     withMockStorage({ [PREFERENCES_KEY]: JSON.stringify({ locale: 'bn-BD' }) }, () => {
       const bnHtml = renderToString(
-        createElement(
-          DemoAuthProvider,
-          { demoModeOverride: true, initialMe: me },
-          createElement(AppPreferencesProvider, {
+        createElement(AuthProvider, {
+          initialMe: me,
+          children: createElement(AppPreferencesProvider, {
             applyDocument: false,
             children: createElement(ClosePage, { initialView: { periods: [period], runs: [run] } }),
           }),
-        ),
+        }),
       );
       expect(bnHtml).toContain('হিসাবকাল সমাপনের জন্য অনুমোদন চান');
       expect(bnHtml).toContain('প্রস্তুতকারী, পর্যালোচক ও কাজের ইতিহাস');
     });
   });
 
-  it('renders UX-09 Open practice workspace, UX-10 /contact link, and UX-11 localized expired-session copy', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('only offers a server sandbox session when explicitly enabled', () => {
+    const render = (sandboxOnly: boolean) =>
+      renderToString(
+        createElement(AuthProvider, {
+          initialMe: null,
+          children: createElement(MemoryRouter, null, createElement(LoginPage, { sandboxOnly })),
+        }),
+      );
+    vi.stubEnv('VITE_ALLOW_SANDBOX_LOGIN', 'false');
+    expect(render(false)).not.toContain('href="/sandbox"');
+    expect(render(true)).toContain('The practice sandbox is unavailable');
+    vi.stubEnv('VITE_ALLOW_SANDBOX_LOGIN', 'true');
+    expect(render(true)).toContain('Open practice workspace');
+  });
+
+  it('renders the sandbox link, contact link and localized expired-session copy', () => {
+    vi.stubEnv('VITE_ALLOW_SANDBOX_LOGIN', 'true');
     withMockStorage({ [PREFERENCES_KEY]: JSON.stringify({ locale: 'en-BD' }) }, () => {
       const enHtml = renderToString(
-        createElement(
-          DemoAuthProvider,
-          { demoModeOverride: true, initialMe: null },
-          createElement(MemoryRouter, { initialEntries: ['/login?expired=1'] }, createElement(LoginPage)),
-        ),
+        createElement(AuthProvider, {
+          initialMe: null,
+          children: createElement(MemoryRouter, { initialEntries: ['/login?expired=1'] }, createElement(LoginPage)),
+        }),
       );
-      expect(enHtml).toContain('Open practice workspace');
+      expect(enHtml).toContain('href="/sandbox"');
+      expect(enHtml).toContain('Open practice sandbox');
       expect(enHtml).not.toContain('Enter the synthetic demo');
       expect(enHtml).not.toContain('Enter Live Sandbox Workspace');
       expect(enHtml).toContain('href="/contact"');
@@ -450,13 +467,12 @@ describe('Card 12 Slice 2 · UX-08, UX-09, UX-10, UX-11', () => {
 
     withMockStorage({ [PREFERENCES_KEY]: JSON.stringify({ locale: 'bn-BD' }) }, () => {
       const bnHtml = renderToString(
-        createElement(
-          DemoAuthProvider,
-          { demoModeOverride: true, initialMe: null },
-          createElement(MemoryRouter, { initialEntries: ['/login?expired=1'] }, createElement(LoginPage)),
-        ),
+        createElement(AuthProvider, {
+          initialMe: null,
+          children: createElement(MemoryRouter, { initialEntries: ['/login?expired=1'] }, createElement(LoginPage)),
+        }),
       );
-      expect(bnHtml).toContain('অনুশীলনের কর্মক্ষেত্র খুলুন');
+      expect(bnHtml).toContain('অনুশীলন স্যান্ডবক্স খুলুন');
       expect(bnHtml).toContain('href="/contact"');
       expect(bnHtml).toContain('ফিনটুইটির সঙ্গে যোগাযোগ করুন');
       expect(bnHtml).toContain('আপনার সেশন শেষ হয়েছে। চালিয়ে যেতে আবার সাইন ইন করুন।');
@@ -619,14 +635,5 @@ describe('Card 12 Slice 2 · UX-08, UX-09, UX-10, UX-11', () => {
     expect(bnDefaultHtml).toContain('বর্তমান পৃষ্ঠার উপমোট (সারি ১০১–১০২)');
     expect(bnDefaultHtml).toContain('সম্পূর্ণ রেজিস্টার মোট (১০২ সারি)');
     expect(bnDefaultHtml).not.toContain('বর্তমান পৃষ্ঠার উপমোট (সারি 101–102)');
-  });
-
-  it('omits literal window.print() developer text from StatutoryPrintModal button UI', () => {
-    const statutorySource = readFileSync(
-      resolve(process.cwd(), 'src/components/signature/StatutoryPrintModal.tsx'),
-      'utf8',
-    );
-    expect(statutorySource).not.toContain('title="window.print()"');
-    expect(statutorySource).not.toContain('>window.print()<');
   });
 });

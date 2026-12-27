@@ -43,7 +43,7 @@ export function useStatementStudio() {
     tabFromQuery(searchParams.get('report') ?? searchParams.get('tab'));
   const catalogQuery = useQuery({
     queryKey: ['reports', companyId, 'catalog'],
-    enabled: Boolean(companyId) && !auth.demoMode,
+    enabled: Boolean(companyId),
     queryFn: async () => {
       const [catalog, accounts] = await Promise.all([reportsApi.catalog(companyId), setupApi.accounts(companyId)]);
       return { catalog: catalog.catalog, accounts: accounts.accounts };
@@ -194,7 +194,7 @@ export function useStatementStudio() {
   }, [asOf, branchId, branchScopeUnsupported, comparativePeriodId, from, page, periodId, preset, tab, to]);
 
   const canLoadReport =
-    Boolean(companyId && catalog?.company.id === companyId && !auth.demoMode) &&
+    Boolean(companyId && catalog?.company.id === companyId) &&
     !WORKBENCH_TABS.has(tab) &&
     Boolean(reportQuery.periodId || reportQuery.asOf || (reportQuery.from && reportQuery.to)) &&
     (tab !== 'GENERAL_LEDGER' || Boolean(glAccountId));

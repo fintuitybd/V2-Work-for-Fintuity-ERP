@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  BD_2026_V1,
-  VAT_RATE_BPS_BY_CATEGORY,
-  VAT_RULE_ID_BY_CATEGORY,
-} from '../../../src/core/tax-engine/rulePack.ts';
+import { BD_2026_V1, VAT_RATE_BPS_BY_CATEGORY, VAT_RULE_ID_BY_CATEGORY } from '../../tax/rulePack.ts';
 import { assertPostableSalesTax, calculateSalesTax, isPostableSalesTaxState } from '../../src/sales/tax.ts';
 import { SALES_TAX_PACK } from '../../src/sales/taxPack.generated.ts';
 import type { TaxCategory } from '../../../src/core/types.ts';

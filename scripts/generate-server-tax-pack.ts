@@ -1,7 +1,7 @@
 // Generates the server-side sales and purchase tax configuration from the single client rule pack.
 //
 // The server must never re-type a statutory rate. This script reads the existing versioned pack
-// (src/core/tax-engine/rulePack.ts) and writes small, immutable snapshots used by the sales and
+// (server/tax/rulePack.ts) and writes small, immutable snapshots used by the sales and
 // purchase posting services. The server unit tests compare the generated files back to the pack so
 // a reviewed rate change cannot silently drift between previews and posted documents.
 
@@ -18,7 +18,7 @@ import {
   VAT_RULE_ID_BY_CATEGORY,
   VDS_RATE_BPS_BY_CATEGORY,
   getRule,
-} from '../src/core/tax-engine/rulePack';
+} from '../server/tax/rulePack';
 import type { TdsNature, TaxCategory } from '../src/core/types';
 
 function ruleSnapshot(ruleId: string | null | undefined) {
@@ -102,7 +102,7 @@ const salesPath = resolve(process.cwd(), 'server/src/sales/taxPack.generated.ts'
 writeGenerated(
   salesPath,
   `// GENERATED FILE — do not edit by hand.
-// Source: src/core/tax-engine/rulePack.ts (${salesPayload.version}).
+// Source: server/tax/rulePack.ts (${salesPayload.version}).
 // Regenerate with: npm run taxpack:generate
 //
 // The pack is still marked ${salesPayload.reviewerStatus}. Sales posting therefore requires a recorded
@@ -118,7 +118,7 @@ const purchasePath = resolve(process.cwd(), 'server/src/purchases/taxPack.genera
 writeGenerated(
   purchasePath,
   `// GENERATED FILE — do not edit by hand.
-// Source: src/core/tax-engine/rulePack.ts (${purchasePayload.version}).
+// Source: server/tax/rulePack.ts (${purchasePayload.version}).
 // Regenerate with: npm run taxpack:generate
 //
 // The pack is still marked ${purchasePayload.reviewerStatus}. Purchase posting therefore requires a

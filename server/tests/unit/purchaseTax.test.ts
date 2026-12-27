@@ -8,7 +8,7 @@ import {
   VAT_RATE_BPS_BY_CATEGORY,
   VAT_RULE_ID_BY_CATEGORY,
   VDS_RATE_BPS_BY_CATEGORY,
-} from '../../../src/core/tax-engine/rulePack.ts';
+} from '../../tax/rulePack.ts';
 import { PURCHASE_TAX_PACK } from '../../src/purchases/taxPack.generated.ts';
 import {
   assertPostablePurchaseTax,

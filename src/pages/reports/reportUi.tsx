@@ -86,11 +86,11 @@ export function CheckList({
               />
               <span>{localized(locale, check.labelEn, check.labelBn)}</span>
             </p>
-            <p className="mt-1 text-[12px] leading-relaxed text-ql-ink-muted">
+            <p className="mt-1 text-[12px] leading-relaxed text-ql-ink">
               {localized(locale, check.detailEn, check.detailBn)}
             </p>
             {check.differencePoisha !== null && check.differencePoisha !== '0' ? (
-              <p className="ql-num mt-1 text-[12px] font-semibold text-ql-danger">
+              <p className="ql-num mt-1 text-[12px] font-semibold text-ql-danger-ink">
                 {localized(locale, 'Difference', 'পার্থক্য')}:{' '}
                 {money
                   ? money(BigInt(check.differencePoisha))

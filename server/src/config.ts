@@ -78,6 +78,10 @@ const environmentSchema = z.object({
     .transform((value) => (value === undefined ? undefined : value === 'true')),
 
   // Authentication controls.
+  ALLOW_SANDBOX_LOGIN: z.enum(['true', 'false']).default('false'),
+  SANDBOX_USER_ID: z.string().uuid().optional(),
+  SANDBOX_ORGANISATION_ID: z.string().uuid().optional(),
+  SANDBOX_COMPANY_ID: z.string().uuid().optional(),
   PASSWORD_MIN_LENGTH: z.coerce.number().int().min(8).max(128).default(12),
   LOGIN_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(100).default(5),
   LOGIN_LOCK_MINUTES: z.coerce.number().int().min(1).max(1_440).default(15),
@@ -183,6 +187,7 @@ export interface AppConfig {
   loginLockMinutes: number;
   authRateLimitWindowMinutes: number;
   authRateLimitMaxAttempts: number;
+  sandbox?: { userId: string; organisationId: string; companyId: string };
   invitationExpiryHours: number;
   passwordResetExpiryMinutes: number;
   emailVerificationExpiryHours: number;
@@ -265,6 +270,16 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   const env = parsed.data;
+  const sandboxEnabled = env.NODE_ENV !== 'production' && env.ALLOW_SANDBOX_LOGIN === 'true';
+  const sandbox =
+    env.SANDBOX_USER_ID && env.SANDBOX_ORGANISATION_ID && env.SANDBOX_COMPANY_ID
+      ? { userId: env.SANDBOX_USER_ID, organisationId: env.SANDBOX_ORGANISATION_ID, companyId: env.SANDBOX_COMPANY_ID }
+      : undefined;
+  if (sandboxEnabled && !sandbox) {
+    throw new ConfigurationError([
+      'SANDBOX_USER_ID, SANDBOX_ORGANISATION_ID and SANDBOX_COMPANY_ID are required when enabling sandbox login.',
+    ]);
+  }
   const emailMode = (env.EMAIL_MODE ?? env.EMAIL_TRANSPORT) as EmailTransportName;
   if (env.NODE_ENV === 'production') {
     const origin = new URL(env.APP_ORIGIN);
@@ -317,6 +332,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
 
   return {
     nodeEnv: env.NODE_ENV,
+    ...(sandboxEnabled && sandbox ? { sandbox } : {}),
     host: env.HOST,
     port: env.PORT,
     databaseUrl: env.DATABASE_URL,

@@ -1,5 +1,5 @@
 // GENERATED FILE — do not edit by hand.
-// Source: src/core/tax-engine/rulePack.ts (bd-2026-v1).
+// Source: server/tax/rulePack.ts (bd-2026-v1).
 // Regenerate with: npm run taxpack:generate
 //
 // The pack is still marked PENDING_TAX_COUNSEL. Sales posting therefore requires a recorded

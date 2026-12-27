@@ -42,15 +42,15 @@ describe('role-aware navigation', () => {
 
   it('keeps an operator to drafts, limited reports and stock movement', () => {
     const keys = visibleNavigationSections(accessFor('OPERATOR')).map((section) => section.key);
-    expect(keys).toEqual(['HOME', 'SALES', 'PURCHASES', 'INVENTORY', 'ACCOUNT']);
+    expect(keys).toEqual(['HOME', 'SALES', 'PURCHASES', 'INVENTORY', 'PRACTICE', 'ACCOUNT']);
     expect(keys).not.toContain('REPORTS');
     expect(keys).not.toContain('LEDGER');
     expect(keys).not.toContain('SETUP');
   });
 
-  it('scopes a payroll operator strictly to home, payroll and account', () => {
+  it('scopes a payroll operator to home, payroll, the client roster and account', () => {
     const keys = visibleNavigationSections(accessFor('PAYROLL_OPERATOR' as Role)).map((section) => section.key);
-    expect(keys).toEqual(['HOME', 'PAYROLL', 'ACCOUNT']);
+    expect(keys).toEqual(['HOME', 'PAYROLL', 'PRACTICE', 'ACCOUNT']);
     expect(keys).not.toContain('REPORTS');
     expect(keys).not.toContain('LEDGER');
     expect(keys).not.toContain('AUDIT');
@@ -159,6 +159,8 @@ describe('role-aware navigation', () => {
     expect(NAVIGATION_HUBS.find((h) => h.key === 'SETTINGS')?.pinnedBottom).toBe(true);
     expect(hubForSection('TREASURY').key).toBe('BANKING');
     expect(hubForSection('CLOSE').key).toBe('ACCOUNTING');
+    expect(resolveNavigationPath('/app/practice')?.section.key).toBe('PRACTICE');
+    expect(hubForSection('PRACTICE').key).toBe('PEOPLE_REPORTS');
     expect(hubForSection('PAYROLL').key).toBe('PEOPLE_REPORTS');
     expect(hubForSection('ACCOUNT').key).toBe('SETTINGS');
   });
@@ -236,7 +238,7 @@ describe('role-aware navigation', () => {
 
   it('never exposes a demo-only module in the production navigation', () => {
     const labels = NAVIGATION_SECTIONS.map((section) => `${section.labelEn} ${section.path}`).join(' ');
-    expect(labels).not.toMatch(/secretarial|practice|firm cockpit/i);
+    expect(labels).not.toMatch(/secretarial|firm cockpit/i);
   });
 
   it('requires every permission in a companyAll rule', () => {
@@ -290,6 +292,7 @@ describe('role-aware navigation', () => {
       'LEDGER',
       'MASTERS',
       'REPORTS',
+      'PRACTICE',
       'CLOSE',
       'AUDIT',
       'SETUP',

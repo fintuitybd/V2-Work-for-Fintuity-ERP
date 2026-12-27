@@ -50,6 +50,7 @@ export type SectionKey =
   | 'INVENTORY'
   | 'MASTERS'
   | 'REPORTS'
+  | 'PRACTICE'
   | 'CLOSE'
   | 'AUDIT'
   | 'COMPLIANCE'
@@ -235,6 +236,17 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
     permission: { companyAll: ['VIEW_REPORTS'] },
   },
   {
+    key: 'PRACTICE',
+    path: '/app/practice',
+    group: 'CONTROL',
+    icon: 'team',
+    labelEn: 'Practice Cockpit',
+    labelBn: 'প্র্যাকটিস ককপিট',
+    descriptionEn: 'Monitor client closes and overdue filings across your assigned entities.',
+    descriptionBn: 'বরাদ্দ করা প্রতিষ্ঠানের হিসাব সমাপনী ও বকেয়া দাখিল দেখুন।',
+    permission: {},
+  },
+  {
     key: 'CLOSE',
     path: '/app/close',
     group: 'CONTROL',
@@ -356,7 +368,7 @@ export const NAVIGATION_HUBS: readonly NavigationHub[] = [
     labelBn: 'কর্মী ও রিপোর্ট',
     path: '/app/reports',
     icon: 'reports',
-    sections: ['PAYROLL', 'REPORTS', 'COMPLIANCE'],
+    sections: ['PAYROLL', 'REPORTS', 'COMPLIANCE', 'PRACTICE'],
   },
   {
     key: 'SETTINGS',
@@ -600,6 +612,7 @@ const CANONICAL_STATIC_ROUTES: readonly CanonicalRouteRule[] = [
   { path: '/app/payroll/runs', section: 'PAYROLL', subLabelEn: 'Runs', subLabelBn: 'রান' },
   { path: '/app/payroll/employees', section: 'PAYROLL', subLabelEn: 'Employees', subLabelBn: 'কর্মী' },
   { path: '/app/reports', section: 'REPORTS' },
+  { path: '/app/practice', section: 'PRACTICE' },
   {
     path: reportPaths.PROFIT_AND_LOSS,
     section: 'REPORTS',

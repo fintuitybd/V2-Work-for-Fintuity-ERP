@@ -2,17 +2,18 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import { AuthProvider, createDemoMe } from '../src/auth/AuthContext';
+import { AuthProvider } from '../src/auth/AuthContext';
+import { createTestMe } from './helpers/auth';
 import type { MeResponse } from '../src/auth/types';
 import { filterPaletteRows, nextPaletteIndex } from '../src/shell/CommandPalette';
 import ProductionShell from '../src/shell/ProductionShell';
 
 function ownerMe(): MeResponse {
-  return createDemoMe();
+  return createTestMe();
 }
 
 function auditorMe(): MeResponse {
-  const me = createDemoMe();
+  const me = createTestMe();
   const permissions = ['VIEW_REPORTS', 'EXPORT_DATA'] as const;
   return {
     ...me,
@@ -30,7 +31,7 @@ function auditorMe(): MeResponse {
 }
 
 function payrollOperatorMe(): MeResponse {
-  const me = createDemoMe();
+  const me = createTestMe();
   const permissions = ['VIEW_PAYROLL_PII', 'MANAGE_PAYROLL'] as const;
   return {
     ...me,
@@ -50,7 +51,6 @@ function payrollOperatorMe(): MeResponse {
 function renderShell(me: MeResponse, initialPath = '/app'): string {
   return renderToString(
     createElement(AuthProvider, {
-      demoModeOverride: true,
       initialMe: me,
       children: createElement(MemoryRouter, {
         initialEntries: [initialPath],
@@ -149,7 +149,6 @@ describe('production shell (Precision OS V3 6-hub shell)', () => {
   it('renders cleanly when mounted inside a parent /app/* route', () => {
     const html = renderToString(
       createElement(AuthProvider, {
-        demoModeOverride: true,
         initialMe: ownerMe(),
         children: createElement(MemoryRouter, {
           initialEntries: ['/app/sales/receipts'],

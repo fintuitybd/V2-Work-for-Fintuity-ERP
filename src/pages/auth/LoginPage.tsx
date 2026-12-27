@@ -18,7 +18,8 @@ type LoginErrorState =
   | { kind: 'server'; message: string }
   | null;
 
-export default function LoginPage() {
+export default function LoginPage({ sandboxOnly = false }: { sandboxOnly?: boolean } = {}) {
+  const sandboxAvailable = import.meta.env.VITE_ALLOW_SANDBOX_LOGIN === 'true';
   const ui = useAuthUi();
   const auth = useAuth();
   const navigate = useNavigate();
@@ -43,10 +44,7 @@ export default function LoginPage() {
             'আপনার সেশন শেষ হয়েছে। চালিয়ে যেতে আবার সাইন ইন করুন।',
           )
         : errorState.kind === 'loginFailed'
-          ? ui.L(
-              'Sign-in could not be completed. Try again.',
-              'সাইন ইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।',
-            )
+          ? ui.L('Sign-in could not be completed. Try again.', 'সাইন ইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।')
           : errorState.kind === 'sandboxFailed'
             ? ui.L(
                 'Practice workspace login could not be completed. Try again.',
@@ -54,7 +52,7 @@ export default function LoginPage() {
               )
             : errorState.message;
 
-  if (auth.status === 'authenticated') {
+  if (auth.status === 'authenticated' && !sandboxOnly) {
     return <Navigate to={returnTo} replace />;
   }
 
@@ -66,11 +64,7 @@ export default function LoginPage() {
       await auth.login(email.trim(), password);
       navigate(returnTo, { replace: true });
     } catch (caught) {
-      setErrorState(
-        caught instanceof ApiError
-          ? { kind: 'server', message: caught.message }
-          : { kind: 'loginFailed' },
-      );
+      setErrorState(caught instanceof ApiError ? { kind: 'server', message: caught.message } : { kind: 'loginFailed' });
     } finally {
       setPending(false);
     }
@@ -81,17 +75,49 @@ export default function LoginPage() {
     setSandboxPending(true);
     try {
       await auth.sandboxLogin();
-      navigate(returnTo, { replace: true });
+      navigate('/app', { replace: true });
     } catch (caught) {
       setErrorState(
-        caught instanceof ApiError
-          ? { kind: 'server', message: caught.message }
-          : { kind: 'sandboxFailed' },
+        caught instanceof ApiError ? { kind: 'server', message: caught.message } : { kind: 'sandboxFailed' },
       );
     } finally {
       setSandboxPending(false);
     }
   };
+
+  if (sandboxOnly) {
+    return (
+      <AuthLayout
+        ui={ui}
+        title={ui.L('Practice sandbox', 'অনুশীলন স্যান্ডবক্স')}
+        subtitle={ui.L(
+          'Use synthetic data in an isolated company workspace.',
+          'একটি পৃথক কোম্পানির কার্যস্থানে কৃত্রিম ডেটা ব্যবহার করুন।',
+        )}
+        footer={<Link to="/login">{ui.L('Sign in', 'সাইন ইন')}</Link>}
+      >
+        {errorMessage ? <AuthError message={errorMessage} /> : null}
+        {sandboxAvailable ? (
+          <button
+            type="button"
+            onClick={() => void enterSandbox()}
+            disabled={sandboxPending}
+            className="ql-btn ql-btn-primary min-h-11 w-full justify-center"
+          >
+            {sandboxPending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : null}
+            {ui.L('Open practice workspace', 'অনুশীলনের কর্মক্ষেত্র খুলুন')}
+          </button>
+        ) : (
+          <p className="text-sm text-ql-ink-muted">
+            {ui.L(
+              'The practice sandbox is unavailable in this environment.',
+              'এই পরিবেশে অনুশীলন স্যান্ডবক্স পাওয়া যাচ্ছে না।',
+            )}
+          </p>
+        )}
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout
@@ -103,19 +129,13 @@ export default function LoginPage() {
       )}
       footer={
         <span>
-          {ui.L('Need an account? Ask your company owner or finance admin for an invite.', 'অ্যাকাউন্ট প্রয়োজন? আমন্ত্রণের জন্য কোম্পানির মালিক বা অ্যাডমিনকে বলুন।')}
+          {ui.L(
+            'Need an account? Ask your company owner or finance admin for an invite.',
+            'অ্যাকাউন্ট প্রয়োজন? আমন্ত্রণের জন্য কোম্পানির মালিক বা অ্যাডমিনকে বলুন।',
+          )}
         </span>
       }
     >
-      {auth.demoMode ? (
-        <div className="ql-alert ql-alert-warning mb-5">
-          {ui.L(
-            'Demo mode is active. Synthetic data only; real sign-in is disabled.',
-            'ডেমো মোড চালু। শুধুমাত্র কৃত্রিম ডেটা; বাস্তব সাইন ইন নিষ্ক্রিয়।',
-          )}
-        </div>
-      ) : null}
-
       {errorMessage ? <AuthError message={errorMessage} /> : null}
 
       <form onSubmit={submit} className="space-y-4">
@@ -128,7 +148,7 @@ export default function LoginPage() {
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             placeholder="name@company.com"
-            disabled={pending || sandboxPending || auth.demoMode}
+            disabled={pending || sandboxPending}
           />
         </Field>
         <Field label={ui.L('Password', 'পাসওয়ার্ড')} htmlFor={passwordId}>
@@ -142,16 +162,14 @@ export default function LoginPage() {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               placeholder="••••••••••••"
-              disabled={pending || sandboxPending || auth.demoMode}
+              disabled={pending || sandboxPending}
             />
             <button
               type="button"
               onClick={() => setShowPassword((value) => !value)}
-              disabled={pending || sandboxPending || auth.demoMode}
+              disabled={pending || sandboxPending}
               aria-label={
-                showPassword
-                  ? ui.L('Hide password', 'পাসওয়ার্ড লুকান')
-                  : ui.L('Show password', 'পাসওয়ার্ড দেখুন')
+                showPassword ? ui.L('Hide password', 'পাসওয়ার্ড লুকান') : ui.L('Show password', 'পাসওয়ার্ড দেখুন')
               }
               aria-pressed={showPassword}
               className="absolute right-1.5 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-ql-control text-ql-ink-subtle transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus disabled:pointer-events-none disabled:opacity-40"
@@ -162,10 +180,7 @@ export default function LoginPage() {
         </Field>
 
         <div className="flex items-center justify-between gap-3">
-          <Link
-            to="/forgot-password"
-            className="ql-link text-[13px] font-semibold"
-          >
+          <Link to="/forgot-password" className="ql-link text-[13px] font-semibold">
             {ui.L('Forgot password?', 'পাসওয়ার্ড ভুলে গেছেন?')}
           </Link>
           <span className="flex items-center gap-1 text-[12px] text-ql-ink-subtle">
@@ -175,7 +190,7 @@ export default function LoginPage() {
 
         <button
           type="submit"
-          disabled={pending || sandboxPending || auth.demoMode}
+          disabled={pending || sandboxPending}
           className="ql-btn ql-btn-primary min-h-11 w-full justify-center text-[14px]"
         >
           {pending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : null}
@@ -184,26 +199,10 @@ export default function LoginPage() {
         </button>
       </form>
 
-      {auth.demoMode ? (
-        <button
-          type="button"
-          onClick={() => void enterSandbox()}
-          disabled={pending || sandboxPending}
-          className="ql-btn ql-btn-secondary mt-3 min-h-11 w-full justify-center text-[14px]"
-        >
-          {sandboxPending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : null}
-          {ui.L('Open practice workspace', 'অনুশীলনের কর্মক্ষেত্র খুলুন')}
-        </button>
-      ) : import.meta.env.DEV || import.meta.env.VITE_ALLOW_SANDBOX_LOGIN === 'true' ? (
-        <button
-          type="button"
-          onClick={() => void enterSandbox()}
-          disabled={pending || sandboxPending}
-          className="ql-btn ql-btn-secondary mt-3 min-h-11 w-full justify-center text-[14px]"
-        >
-          {sandboxPending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : null}
-          {ui.L('Open practice workspace', 'অনুশীলনের কর্মক্ষেত্র খুলুন')}
-        </button>
+      {sandboxAvailable ? (
+        <Link to="/sandbox" className="ql-btn ql-btn-secondary mt-3 min-h-11 w-full justify-center">
+          {ui.L('Open practice sandbox', 'অনুশীলন স্যান্ডবক্স খুলুন')}
+        </Link>
       ) : null}
     </AuthLayout>
   );

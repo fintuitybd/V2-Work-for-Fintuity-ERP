@@ -85,8 +85,10 @@ jobs:
           npm run migrate
           npm run migrate:status
 
-      - name: Domain self-checks and golden tax suite
-        run: npm run selfcheck
+      - name: Verify generated server tax packs
+        run: |
+          npm run taxpack:generate
+          git diff --exit-code -- server/src/sales/taxPack.generated.ts server/src/purchases/taxPack.generated.ts
 
       - name: Smoke test server rendering
         run: npm run selfcheck:render

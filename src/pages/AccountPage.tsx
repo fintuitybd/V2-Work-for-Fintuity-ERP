@@ -43,7 +43,6 @@ export default function AccountPage() {
   const [revokingSession, setRevokingSession] = useState(false);
 
   const loadSessions = useCallback(async (): Promise<void> => {
-    if (auth.demoMode) return;
     setLoadingSessions(true);
     try {
       const response = await authApi.sessions();
@@ -55,7 +54,7 @@ export default function AccountPage() {
     } finally {
       setLoadingSessions(false);
     }
-  }, [auth.demoMode, L]);
+  }, [L]);
 
   useEffect(() => {
     void loadSessions();
@@ -351,14 +350,7 @@ export default function AccountPage() {
               {L('Refresh', 'রিফ্রেশ')}
             </button>
           </div>
-          {auth.demoMode ? (
-            <p className="px-4 py-6 text-[14px] text-ql-ink-muted">
-              {L(
-                'Session management is available when signed in to a live workspace.',
-                'লাইভ ওয়ার্কস্পেসে সাইন ইন করা থাকলে সেশন পরিচালনা ব্যবহার করা যায়।',
-              )}
-            </p>
-          ) : loadingSessions && sessions.length === 0 ? (
+          {loadingSessions && sessions.length === 0 ? (
             <div className="space-y-3 p-4" role="status" aria-label={L('Loading sessions', 'সেশন লোড হচ্ছে')}>
               <div className="ql-skeleton h-12 w-full" />
               <div className="ql-skeleton h-12 w-full" />

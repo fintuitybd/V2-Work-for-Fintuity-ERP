@@ -103,8 +103,8 @@ export default function SecurityPage() {
     },
     {
       capability: l('Multi-client CA firm portfolio cockpit', 'বহু-ক্লায়েন্ট সিএ ফার্ম পোর্টফোলিও ককপিট'),
-      deployment: l('Isolated demo mode only', 'শুধুমাত্র বিচ্ছিন্ন ডেমো মোড'),
-      status: l('Illustrative synthetic demo (production engagement layer pending)', 'কৃত্রিম ডেমো (প্রোডাকশন এনগেজমেন্ট স্তর বাকি)'),
+      deployment: l('Server-backed API', 'সার্ভার-ভিত্তিক এপিআই'),
+      status: l('Assigned companies only. Close and filing data require report access.', 'শুধু বরাদ্দ করা কোম্পানি। সমাপনী ও দাখিলের তথ্যের জন্য রিপোর্টের অনুমতি প্রয়োজন।'),
       badgeClass: 'ql-badge-neutral',
     },
     {

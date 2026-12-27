@@ -218,10 +218,10 @@ export const authApi = {
       method: 'DELETE',
     }),
   rotateCsrf: () => apiRequest<{ csrfToken: string }>('/auth/csrf', { method: 'POST', authFailureEvent: false }),
-  setActiveCompany: (companyId: string) =>
+  setActiveCompany: (companyId: string, requireExplicitScope?: boolean) =>
     apiRequest<{ companyId: string; organisationId: string }>('/auth/active-company', {
       method: 'POST',
-      body: { companyId },
+      body: { companyId, requireExplicitScope },
     }),
   members: (organisationId: string) =>
     apiRequest<{ members: TeamMember[] }>(`/organisations/${organisationId}/members`),

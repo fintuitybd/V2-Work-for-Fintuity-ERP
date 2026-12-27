@@ -15,7 +15,6 @@ import ResetPasswordPage from './pages/auth/ResetPasswordPage';
 import AcceptInvitationPage from './pages/auth/AcceptInvitationPage';
 import VerifyEmailPage from './pages/auth/VerifyEmailPage';
 import SessionExpiredPage from './pages/auth/SessionExpiredPage';
-import type { WorkspaceKey } from './workspaces/registry';
 
 const ErpShell = lazy(() => import('./ErpShell'));
 
@@ -28,13 +27,16 @@ function AppLoading() {
   );
 }
 
-export default function App({ initialView = 'W01' }: { initialView?: WorkspaceKey } = {}) {
+export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
         <Routes>
           <Route path="/" element={<Navigate to="/app" replace />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/sandbox" element={<LoginPage sandboxOnly />} />
+          <Route path="/demo" element={<Navigate to="/sandbox" replace />} />
+          <Route path="/evaluation" element={<Navigate to="/sandbox" replace />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/accept-invitation/:token" element={<AcceptInvitationPage />} />
@@ -45,7 +47,7 @@ export default function App({ initialView = 'W01' }: { initialView?: WorkspaceKe
             element={
               <RequireAuth>
                 <Suspense fallback={<AppLoading />}>
-                  <ErpShell initialView={initialView} />
+                  <ErpShell />
                 </Suspense>
               </RequireAuth>
             }

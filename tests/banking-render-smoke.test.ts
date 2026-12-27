@@ -1,15 +1,16 @@
-import { createElement, type ComponentType, type ReactNode } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../src/auth/api';
-import { AuthProvider, createDemoMe } from '../src/auth/AuthContext';
-import { VaultProvider } from '../src/context/VaultContext';
+import { AuthProvider } from '../src/auth/AuthContext';
+import { createTestMe } from './helpers/auth';
 import { AppPreferencesProvider } from '../src/preferences/AppPreferences';
 import type { BankAccount, FiscalPeriod, SetupAccount } from '../src/setup/api';
 import type { Party } from '../src/masters/api';
 import BankingPage from '../src/pages/banking/BankingPage';
+import { statusChip } from '../src/pages/banking/bankingUi';
 import { ImportPanel, MAPPING_FIELDS, templateCsv } from '../src/pages/banking/ImportPanel';
 import { LineWorkbenchPanel } from '../src/pages/banking/LineWorkbenchPanel';
 import {
@@ -21,13 +22,6 @@ import { ReconciliationPanel } from '../src/pages/banking/ReconciliationPanel';
 import { FeeRulesPanel } from '../src/pages/banking/FeeRulesPanel';
 import { TransfersPanel } from '../src/pages/banking/TransfersPanel';
 import { reconcileMatchType } from '../src/pages/banking/XeroReconcileFeedPanel';
-
-const DemoAuthProvider = AuthProvider as ComponentType<{
-  demoModeOverride?: boolean;
-  initialMe?: ReturnType<typeof createDemoMe>;
-  children?: ReactNode;
-}>;
-const DemoVaultProvider = VaultProvider as ComponentType<{ demoMode: boolean; children?: ReactNode }>;
 
 const BANK: BankAccount = {
   id: '00000000-0000-4000-8000-000000000101',
@@ -132,15 +126,10 @@ const PARTIES: Party[] = [
 ];
 
 function Providers({ children }: { children: ReactNode }) {
-  return createElement(
-    DemoAuthProvider,
-    { demoModeOverride: true, initialMe: createDemoMe() },
-    createElement(
-      DemoVaultProvider,
-      { demoMode: true },
-      createElement(AppPreferencesProvider, { applyDocument: false, children }),
-    ),
-  );
+  return createElement(AuthProvider, {
+    initialMe: createTestMe(),
+    children: createElement(AppPreferencesProvider, { applyDocument: false, children }),
+  });
 }
 
 function RouterProviders({ children }: { children: ReactNode }) {
@@ -153,6 +142,17 @@ function RouterProviders({ children }: { children: ReactNode }) {
 }
 
 describe('banking screen render smoke', () => {
+  it.each([
+    ['UNMATCHED', 'Unmatched', 'মেলেনি'],
+    ['PARTIALLY_MATCHED', 'Partially Matched', 'আংশিক মিলেছে'],
+    ['MATCHED', 'Matched', 'মিলেছে'],
+    ['CATEGORIZED', 'Categorized', 'শ্রেণিবদ্ধ'],
+    ['EXCLUDED', 'Excluded', 'বাদ দেওয়া হয়েছে'],
+  ])('renders the %s bank line badge in both languages', (status, english, bangla) => {
+    expect(renderToString(statusChip(status, 'en-BD'))).toContain(english);
+    expect(renderToString(statusChip(status, 'bn-BD'))).toContain(bangla);
+  });
+
   it('completes partially matched lines without submitting a second exact match', () => {
     const line = { debitPoisha: '0', creditPoisha: '12500', status: 'PARTIALLY_MATCHED' } as const;
     const suggestion = { usesOtherStatementLines: false, suggestedType: 'EXACT' } as const;

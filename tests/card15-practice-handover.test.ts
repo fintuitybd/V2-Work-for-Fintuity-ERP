@@ -2,7 +2,8 @@ import { createElement, type ComponentType, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import { AuthProvider, createDemoMe, type AuthStatus } from '../src/auth/AuthContext';
+import { AuthProvider, type AuthStatus } from '../src/auth/AuthContext';
+import { createTestMe } from './helpers/auth';
 import type { MeResponse, TeamMember } from '../src/auth/types';
 import { AppPreferencesProvider } from '../src/preferences/AppPreferences';
 import TeamAccessPage from '../src/pages/TeamAccessPage';
@@ -14,7 +15,6 @@ import {
 import ProductionShell from '../src/shell/ProductionShell';
 
 const PracticeAuthProvider = AuthProvider as ComponentType<{
-  demoModeOverride?: boolean;
   initialMe?: MeResponse | null;
   initialStatus?: AuthStatus;
   children?: ReactNode;
@@ -25,7 +25,7 @@ const PracticeTeamAccessPage = TeamAccessPage as ComponentType<{
 }>;
 
 function twoClientPracticeMe(): MeResponse {
-  const base = createDemoMe();
+  const base = createTestMe();
   const baseCompany = base.companies[0]!;
   return {
     ...base,
@@ -172,7 +172,6 @@ describe('Card 15 · Two-client switch isolation and per-client grant controls',
   it('renders two authorized clients in ProductionShell switcher without demo W12 FirmCockpit', () => {
     const html = renderToString(
       createElement(PracticeAuthProvider, {
-        demoModeOverride: true,
         initialMe: twoClientPracticeMe(),
         children: createElement(MemoryRouter, {
           initialEntries: ['/app/close'],
@@ -196,7 +195,6 @@ describe('Card 15 · Two-client switch isolation and per-client grant controls',
     const enHtml = withLocaleStorage('en-BD', () =>
       renderToString(
         createElement(PracticeAuthProvider, {
-          demoModeOverride: true,
           initialStatus: 'authenticated',
           initialMe: me,
           children: createElement(AppPreferencesProvider, {
@@ -216,7 +214,6 @@ describe('Card 15 · Two-client switch isolation and per-client grant controls',
     const bnHtml = withLocaleStorage('bn-BD', () =>
       renderToString(
         createElement(PracticeAuthProvider, {
-          demoModeOverride: true,
           initialStatus: 'authenticated',
           initialMe: me,
           children: createElement(AppPreferencesProvider, {

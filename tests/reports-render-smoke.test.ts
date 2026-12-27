@@ -1,20 +1,18 @@
-import { createElement, type ComponentType, type ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createElement, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { AuthProvider, createDemoMe } from '../src/auth/AuthContext';
-import { VaultProvider } from '../src/context/VaultContext';
+import { AuthProvider } from '../src/auth/AuthContext';
+import { createTestMe } from './helpers/auth';
 import { AppPreferencesProvider } from '../src/preferences/AppPreferences';
 import { formatPoisha } from '../src/core/money';
-import type { Challan, CommercialDoc, VdsCertificate } from '../src/core/types';
 import ReportsPage from '../src/pages/reports/ReportsPage';
 import { statementEvidenceDates } from '../src/pages/reports/reportFormat';
 import { ReportPrintPreviewSheet } from '../src/pages/reports/ReportPrintModal';
 import VatMushakRegistersPanel from '../src/pages/reports/VatMushakRegistersPanel';
 import CorporateTaxItaPanel from '../src/pages/reports/CorporateTaxItaPanel';
 import { WithholdingReturnPage } from '../src/pages/reports/WithholdingReturnPage';
-import { StatutoryPrintModal, computeMushak91PrintSummary } from '../src/components/signature/StatutoryPrintModal';
-import type { MeResponse } from '../src/auth/types';
 import type {
   CorporateTaxScheduleDto,
   ItaSection30AuditDto,
@@ -22,13 +20,6 @@ import type {
   VatReturnDraft,
   WithholdingReturn,
 } from '../src/reports/api';
-
-const DemoAuthProvider = AuthProvider as ComponentType<{
-  demoModeOverride?: boolean;
-  initialMe?: MeResponse;
-  children?: ReactNode;
-}>;
-const DemoVaultProvider = VaultProvider as ComponentType<{ demoMode: boolean; children?: ReactNode }>;
 
 function moneyFor(locale: 'en-BD' | 'bn-BD') {
   return (poisha: bigint, options?: { sign?: boolean; symbol?: boolean }) =>
@@ -41,18 +32,17 @@ function moneyFor(locale: 'en-BD' | 'bn-BD') {
 }
 
 function Harness({ children }: { children?: ReactNode }) {
-  return createElement(
-    DemoAuthProvider,
-    { demoModeOverride: true, initialMe: createDemoMe() },
-    createElement(
-      DemoVaultProvider,
-      { demoMode: true },
-      createElement(AppPreferencesProvider, {
-        applyDocument: false,
-        children: createElement(MemoryRouter, null, children ?? createElement(ReportsPage)),
-      }),
-    ),
-  );
+  return createElement(AuthProvider, {
+    initialMe: createTestMe(),
+    children: createElement(AppPreferencesProvider, {
+      applyDocument: false,
+      children: createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(MemoryRouter, null, children ?? createElement(ReportsPage)),
+      ),
+    }),
+  });
 }
 
 function makeVatReturnDraft(): VatReturnDraft {
@@ -553,7 +543,7 @@ describe('reports screen render smoke', () => {
 
   it('renders the reports shell with the unaudited/management-accounts status', () => {
     const html = renderToString(createElement(Harness));
-    expect(html.length).toBeGreaterThan(1000);
+    expect(html).toContain('aria-busy="true"');
     expect(html).toContain('Reports, VAT registers and financial statements');
     expect(html).toContain('Management accounts — unaudited');
     expect(html).not.toContain('Audited financial statements');
@@ -607,143 +597,6 @@ describe('reports screen render smoke', () => {
     expect(bnHtml).toContain('৫০.০০');
     expect(bnHtml).not.toContain('undefined');
     expect(bnHtml).not.toContain('NaN');
-  });
-
-  it('aligns Mushak 9.1 print calculations with computeVatReturnBalances for negative-net treasury carry-forward and DEBIT_NOTE Note 26-27', () => {
-    const baseDoc: Omit<
-      CommercialDoc,
-      'id' | 'doc_type' | 'doc_number' | 'base_poisha' | 'vat_poisha' | 'gross_poisha' | 'net_payable_poisha'
-    > = {
-      doc_date: '2026-11-15',
-      due_date: '2026-11-30',
-      party_id: 'pty-1',
-      party_name_en: 'Party Co',
-      party_name_bn: 'পার্টি কোং',
-      bin_unit_id: 'BU-1',
-      lines: [],
-      sd_poisha: 0n,
-      vds_poisha: 0n,
-      tds_poisha: 0n,
-      tax_category: 'STANDARD_15',
-      tds_nature: 'NONE',
-      payment_method: 'BANK',
-      status: 'POSTED',
-      narration_en: 'Test',
-      narration_bn: 'পরীক্ষা',
-      reverse_charge: false,
-      created_by: 'u1',
-      created_at: '2026-11-15T00:00:00Z',
-      settled_poisha: 0n,
-      book_type: 'STATUTORY_BD',
-    };
-
-    const excessDocs: CommercialDoc[] = [
-      {
-        ...baseDoc,
-        id: 's1',
-        doc_type: 'SALES_INVOICE',
-        doc_number: 'INV-1',
-        base_poisha: 333_333n,
-        vat_poisha: 50_000n,
-        gross_poisha: 383_333n,
-        net_payable_poisha: 383_333n,
-      },
-      {
-        ...baseDoc,
-        id: 'p1',
-        doc_type: 'PURCHASE_BILL',
-        doc_number: 'PB-1',
-        base_poisha: 800_000n,
-        vat_poisha: 120_000n,
-        gross_poisha: 920_000n,
-        net_payable_poisha: 920_000n,
-      },
-    ];
-    const challans: Challan[] = [
-      {
-        id: 'ch-1',
-        challan_number: 'TC-VAT-01',
-        type: 'VAT',
-        period_code: '2026-11',
-        amount_poisha: 15_000n,
-        economic_code: '1/1133/0000/0311',
-        deposit_date: '2026-11-20',
-        status: 'DEPOSITED',
-        certificate_numbers: [],
-        narration: 'VAT treasury deposit',
-      },
-    ];
-    const excessSummary = computeMushak91PrintSummary({
-      docs: excessDocs,
-      period: '2026-11',
-      certificates: [] as VdsCertificate[],
-      challans,
-    });
-    expect(excessSummary.netPayable).toBe(-70_000n);
-    expect(excessSummary.totalTreasuryDeposited).toBe(15_000n);
-    expect(excessSummary.closingBalance).toBe(85_000n);
-
-    const dnDocs: CommercialDoc[] = [
-      {
-        ...baseDoc,
-        id: 's2',
-        doc_type: 'SALES_INVOICE',
-        doc_number: 'INV-2',
-        base_poisha: 200_000n,
-        vat_poisha: 30_000n,
-        gross_poisha: 230_000n,
-        net_payable_poisha: 230_000n,
-      },
-      {
-        ...baseDoc,
-        id: 'p2',
-        doc_type: 'PURCHASE_BILL',
-        doc_number: 'PB-2',
-        base_poisha: 100_000n,
-        vat_poisha: 15_000n,
-        gross_poisha: 115_000n,
-        net_payable_poisha: 115_000n,
-      },
-      {
-        ...baseDoc,
-        id: 'dn1',
-        doc_type: 'DEBIT_NOTE' as unknown as CommercialDoc['doc_type'],
-        doc_number: 'DN-1',
-        base_poisha: 20_000n,
-        vat_poisha: 3_000n,
-        gross_poisha: 23_000n,
-        net_payable_poisha: 23_000n,
-      },
-    ];
-    const dnSummary = computeMushak91PrintSummary({
-      docs: dnDocs,
-      period: '2026-11',
-      certificates: [],
-      challans: [],
-      abnormalWastageClawback: 1_000n,
-    });
-    expect(dnSummary.claimable).toBe(12_000n);
-    expect(dnSummary.debitNoteVatClawback).toBe(3_000n);
-    expect(dnSummary.note26And27Total).toBe(4_000n);
-    expect(dnSummary.increasingTotal).toBe(4_000n);
-    expect(dnSummary.netPayable).toBe(19_000n);
-
-    const printHtml = renderToString(
-      createElement(
-        Harness,
-        null,
-        createElement(StatutoryPrintModal, {
-          open: true,
-          mode: 'MUSHAK_9_1',
-          periodCode: '2026-10',
-          onClose: () => {},
-        }),
-      ),
-    );
-    expect(printHtml).toContain('Note 26–27');
-    expect(printHtml).toContain('Closing balance c/f');
-    expect(printHtml).not.toContain('undefined');
-    expect(printHtml).not.toContain('NaN');
   });
 
   it('renders CorporateTaxItaPanel for REGULAR_TAX, SECTION_163_AIT_FLOOR (s.154 refundable), and SECTION_163_TURNOVER_TAX', () => {

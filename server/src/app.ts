@@ -25,6 +25,7 @@ import { bankingRoutes } from './routes/banking.ts';
 import { reportRoutes } from './routes/reports.ts';
 import { dashboardRoutes } from './routes/dashboard.ts';
 import { closeRoutes } from './routes/close.ts';
+import { practiceRoutes } from './routes/practice.ts';
 import { auditRoutes } from './routes/audit.ts';
 import { complianceRoutes } from './routes/compliance.ts';
 import { payrollRoutes } from './routes/payroll.ts';
@@ -168,6 +169,7 @@ export async function buildApp(options: BuildAppOptions) {
   await app.register(reportRoutes, { prefix: '/api/v1' });
   await app.register(dashboardRoutes, { prefix: '/api/v1' });
   await app.register(closeRoutes, { prefix: '/api/v1' });
+  await app.register(practiceRoutes, { prefix: '/api/v1' });
   await app.register(auditRoutes, { prefix: '/api/v1' });
   await app.register(complianceRoutes, { prefix: '/api/v1' });
   await app.register(payrollRoutes, { prefix: '/api/v1' });

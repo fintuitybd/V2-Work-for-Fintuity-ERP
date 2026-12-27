@@ -14,6 +14,7 @@ import { safeRequestPath } from '../redact.ts';
 import { isPermission } from './permissions.ts';
 import { createPilotExclusionError, resolvePilotRouteExclusion } from './pilotScope.ts';
 import type { AuthRequestContext, AuthRouteConfig } from './routeConfig.ts';
+import { isSandboxIdentity, loadSandboxIdentity } from './sandbox.ts';
 import { resolveSession, verifyCsrf } from './session.ts';
 import { readCookie, truncateUserAgent } from './tokens.ts';
 
@@ -164,6 +165,16 @@ export function createAuthGuard(config: AppConfig, database: Pool) {
         return;
       }
       throw error;
+    }
+    if (isSandboxIdentity(resolved.user.email) || resolved.user.id === config.sandbox?.userId) {
+      const { user, company } = await loadSandboxIdentity(database, config);
+      if (
+        resolved.user.id !== user.id ||
+        resolved.session.activeCompanyId !== company.id ||
+        resolved.session.activeOrganisationId !== company.organisationId
+      ) {
+        throw new AppError(401, 'SESSION_EXPIRED', 'The isolated sandbox session has ended.');
+      }
     }
     const auth: AuthRequestContext = {
       user: resolved.user,
