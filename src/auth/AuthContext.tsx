@@ -205,7 +205,10 @@ export function AuthProvider({
   }, [applyMe]);
 
   const pilotScopeProfile: PilotScopeProfile = me?.pilotScopeProfile ?? 'full';
-  const excludedSections = useMemo<readonly string[]>(() => me?.excludedSections ?? [], [me?.excludedSections]);
+  const excludedSections = useMemo<readonly string[]>(() => {
+    const sections = me?.excludedSections ?? [];
+    return me?.user.email.toLowerCase().endsWith('@sandbox.invalid') ? [...sections, 'AUDIT'] : sections;
+  }, [me?.excludedSections, me?.user.email]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

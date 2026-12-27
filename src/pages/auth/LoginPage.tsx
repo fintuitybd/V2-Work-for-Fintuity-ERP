@@ -18,7 +18,7 @@ type LoginErrorState =
   | { kind: 'server'; message: string }
   | null;
 
-export default function LoginPage({ sandboxOnly = false }: { sandboxOnly?: boolean } = {}) {
+export default function LoginPage({ sandboxOnly = false }: { sandboxOnly?: boolean }) {
   const sandboxAvailable = import.meta.env.VITE_ALLOW_SANDBOX_LOGIN === 'true';
   const ui = useAuthUi();
   const auth = useAuth();

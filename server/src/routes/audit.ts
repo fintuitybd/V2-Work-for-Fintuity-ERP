@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
+import { isSandboxIdentity } from '../auth/sandbox.ts';
 import { getAuth } from '../auth/context.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import { isValidIsoDate } from '../company/dates.ts';
@@ -55,6 +56,13 @@ function companyContext(request: Parameters<typeof getAuth>[0]) {
 }
 
 export const auditRoutes: FastifyPluginAsync = async (app) => {
+  // Audit records and exit bundles can identify other visitors to a shared sandbox.
+  app.addHook('preHandler', async (request) => {
+    if (isSandboxIdentity(getAuth(request).user.email)) {
+      throw new AppError(403, 'SANDBOX_AUDIT_UNAVAILABLE', 'Audit data is unavailable in the practice sandbox.');
+    }
+  });
+
   app.get(
     '/companies/:companyId/audit-events',
     { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },

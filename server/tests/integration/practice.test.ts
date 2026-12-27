@@ -148,6 +148,25 @@ describe.skipIf(!testDatabaseUrl())('Practice portfolio and evaluation isolation
     );
   });
 
+  it('keeps session management and audit metadata private between evaluators', async () => {
+    const enter = () => app.inject({ method: 'POST', url: sandboxLogin });
+    const first = await enter();
+    const second = await enter();
+    const cookies = cookiesFromResponse(first.headers);
+    const sessions = '/api/v1/auth/sessions';
+    expect(first.json().session.id).not.toBe(second.json().session.id);
+    expect((await authed(app, cookies, 'GET', sessions)).json().sessions).toMatchObject([
+      { id: first.json().session.id, current: true },
+    ]);
+    const revoke = await authed(app, cookies, 'DELETE', sessions + '/' + second.json().session.id);
+    expect(revoke.statusCode).toBe(404);
+    expect((await authed(app, cookiesFromResponse(second.headers), 'GET', portfolio)).statusCode).toBe(200);
+    for (const path of ['audit-events', 'audit-events/export.csv', 'tenant-exit/export']) {
+      expect((await authed(app, cookies, 'GET', '/api/v1/companies/' + sandboxId + '/' + path)).statusCode).toBe(403);
+    }
+    expect((await authed(app, cookies, 'DELETE', sessions + '/' + first.json().session.id)).statusCode).toBe(200);
+  });
+
   it('pins evaluation sessions to a single dedicated organisation and fails closed on scope drift', async () => {
     const enter = () => app.inject({ method: 'POST', url: sandboxLogin });
     const response = await enter();

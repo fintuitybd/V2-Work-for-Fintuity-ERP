@@ -416,7 +416,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
 
   app.get('/auth/sessions', { config: { auth: { mode: 'session' } } }, async (request) => {
     const auth = getAuth(request);
-    const sessions = await listUserSessions(app.db, auth.user.id);
+    const sessions = isSandboxIdentity(auth.user.email) ? [auth.session] : await listUserSessions(app.db, auth.user.id);
     return {
       sessions: sessions.map((session) => ({
         id: session.id,
@@ -436,6 +436,9 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
   app.delete('/auth/sessions/:sessionId', { config: { auth: { mode: 'session' } } }, async (request, reply) => {
     const auth = getAuth(request);
     const params = parseInput(sessionParamsSchema, request.params);
+    if (isSandboxIdentity(auth.user.email) && params.sessionId !== auth.session.id) {
+      throw new AppError(404, 'SESSION_NOT_FOUND', 'Session not found.');
+    }
     const result = await revokeOwnSession(app.db, auth.user.id, params.sessionId, auth.session.id, {
       ip: request.ip,
       userAgent: truncateUserAgent(request.headers['user-agent']),
