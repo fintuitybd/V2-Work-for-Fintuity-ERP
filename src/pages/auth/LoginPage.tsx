@@ -1,7 +1,8 @@
 import { useId, useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
-import { ApiError } from '../../auth/api';
+import { RecoveryCodes } from './RecoveryCodes';
+import { ApiError, apiRequest, type MfaChallenge } from '../../auth/api';
 import { useAuth } from '../../auth/AuthContext';
 import { AuthError, AuthLayout, Field, useAuthUi } from './AuthLayout';
 
@@ -32,6 +33,10 @@ export default function LoginPage({ sandboxOnly = false }: { sandboxOnly?: boole
   const [errorState, setErrorState] = useState<LoginErrorState>(() =>
     params.get('expired') === '1' ? { kind: 'expired' } : null,
   );
+  const [gate, setGate] = useState<MfaChallenge>();
+  const [code, setCode] = useState('');
+  const [codes, setCodes] = useState<string[]>();
+  const [enterprise, setEnterprise] = useState(params.get('enterprise') === '1');
   const [pending, setPending] = useState(false);
   const [sandboxPending, setSandboxPending] = useState(false);
 
@@ -56,12 +61,62 @@ export default function LoginPage({ sandboxOnly = false }: { sandboxOnly?: boole
     return <Navigate to={returnTo} replace />;
   }
 
+  async function handleIdentity(method: 'oidc' | 'saml' | 'complete' | 'code' | 'passkey') {
+    setPending(true);
+    setErrorState(null);
+    try {
+      const options = { method: 'POST', authFailureEvent: false } as const;
+      if (method === 'oidc' || method === 'saml') {
+        const result = await apiRequest<{ url: string }>('/auth/sso/start', {
+          ...options,
+          body: { email: email.trim(), protocol: method },
+        });
+        window.location.assign(result.url);
+        return;
+      }
+      if (method === 'complete') {
+        const result = await apiRequest<MfaChallenge | { verified: true }>('/auth/sso/complete', options);
+        setEnterprise(false);
+        if ('challenge' in result) {
+          setGate(result);
+          return;
+        }
+      } else if (gate) {
+        const credential =
+          method === 'passkey' && gate.options
+            ? await (await import('@simplewebauthn/browser')).startAuthentication({ optionsJSON: gate.options })
+            : undefined;
+        const result = await apiRequest<{ recoveryCodes?: string[] }>('/auth/mfa/verify', {
+          ...options,
+          body: { challenge: gate.challenge, code: credential ? undefined : code, credential },
+        });
+        setCode('');
+        setGate(undefined);
+        if (result.recoveryCodes) {
+          setCodes(result.recoveryCodes);
+          return;
+        }
+      }
+      await auth.refresh();
+      navigate(returnTo, { replace: true });
+    } catch (caught) {
+      setErrorState(caught instanceof ApiError ? { kind: 'server', message: caught.message } : { kind: 'loginFailed' });
+    } finally {
+      setPending(false);
+    }
+  }
+
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     setErrorState(null);
     setPending(true);
     try {
-      await auth.login(email.trim(), password);
+      const result = await auth.login(email.trim(), password);
+      if ('challenge' in result) {
+        setGate(result);
+        setPassword('');
+        return;
+      }
       navigate(returnTo, { replace: true });
     } catch (caught) {
       setErrorState(caught instanceof ApiError ? { kind: 'server', message: caught.message } : { kind: 'loginFailed' });
@@ -97,6 +152,7 @@ export default function LoginPage({ sandboxOnly = false }: { sandboxOnly?: boole
         footer={<Link to="/login">{ui.L('Sign in', 'সাইন ইন')}</Link>}
       >
         {errorMessage ? <AuthError message={errorMessage} /> : null}
+
         {sandboxAvailable ? (
           <button
             type="button"
@@ -119,6 +175,101 @@ export default function LoginPage({ sandboxOnly = false }: { sandboxOnly?: boole
     );
   }
 
+  if (codes || gate || enterprise) {
+    return (
+      <AuthLayout
+        ui={ui}
+        title={ui.L('Verify your identity', 'পরিচয় যাচাই করুন')}
+        subtitle={ui.L('Complete sign-in to open your workspace.', 'কর্মক্ষেত্রে প্রবেশ করতে সাইন ইন সম্পন্ন করুন।')}
+      >
+        {errorMessage ? <AuthError message={errorMessage} /> : null}
+        {codes ? (
+          <RecoveryCodes
+            codes={codes}
+            L={ui.L}
+            onDone={() => void auth.refresh().then(() => navigate(returnTo, { replace: true }))}
+          />
+        ) : (
+          <>
+            {enterprise ? (
+              <button
+                type="button"
+                disabled={pending}
+                className="ql-btn ql-btn-primary w-full"
+                onClick={() => void handleIdentity('complete')}
+              >
+                {ui.L('Continue with single sign-on', 'একক সাইন অন দিয়ে এগিয়ে যান')}
+              </button>
+            ) : null}
+            {gate ? (
+              <form
+                className="space-y-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleIdentity('code');
+                }}
+              >
+                {gate.secret ? (
+                  <div className="space-y-2 text-[14px] text-ql-ink">
+                    <p>
+                      {ui.L(
+                        'Add this setup key to your authenticator app. Then enter the six-digit code.',
+                        'অথেনটিকেটর অ্যাপে এই কী যোগ করে ছয় সংখ্যার কোড লিখুন।',
+                      )}
+                    </p>
+                    <code className="block break-all">{gate.secret}</code>
+                  </div>
+                ) : null}
+                {gate.options ? (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    className="ql-btn ql-btn-secondary min-h-11 w-full"
+                    onClick={() => void handleIdentity('passkey')}
+                  >
+                    {ui.L('Use a passkey', 'পাসকি ব্যবহার করুন')}
+                  </button>
+                ) : null}
+                <Field
+                  label={
+                    gate.secret
+                      ? ui.L('Verification code', 'যাচাই কোড')
+                      : ui.L('Authenticator or recovery code', 'অথেনটিকেটর বা পুনরুদ্ধার কোড')
+                  }
+                >
+                  <input
+                    className="ql-input min-h-11 w-full"
+                    autoComplete="one-time-code"
+                    required
+                    value={code}
+                    disabled={pending}
+                    onChange={(event) => setCode(event.target.value)}
+                  />
+                </Field>
+                <button type="submit" disabled={pending} className="ql-btn ql-btn-primary min-h-11 w-full">
+                  {ui.L('Verify and sign in', 'যাচাই করে সাইন ইন করুন')}
+                </button>
+              </form>
+            ) : null}
+            <button
+              type="button"
+              disabled={pending}
+              className="ql-link mt-4"
+              onClick={() => {
+                setGate(undefined);
+                setEnterprise(false);
+                setCode('');
+                setErrorState(null);
+                navigate('/login', { replace: true });
+              }}
+            >
+              {ui.L('Back to sign in', 'সাইন ইনে ফিরুন')}
+            </button>
+          </>
+        )}
+      </AuthLayout>
+    );
+  }
   return (
     <AuthLayout
       ui={ui}
@@ -198,7 +349,30 @@ export default function LoginPage({ sandboxOnly = false }: { sandboxOnly?: boole
           {!pending ? <ArrowRight size={16} aria-hidden="true" /> : null}
         </button>
       </form>
-
+      <details className="mt-4 text-[13px] text-ql-ink-muted">
+        <summary className="cursor-pointer font-semibold text-ql-ink">
+          {ui.L('Company single sign-on', 'কোম্পানির একক সাইন অন')}
+        </summary>
+        <p className="mt-2">
+          {ui.L(
+            'Enter your work email above, then choose your provider type.',
+            'উপরে কাজের ইমেইল দিয়ে আপনার সেবার ধরন বেছে নিন।',
+          )}
+        </p>
+        <div className="mt-2 flex gap-2">
+          {(['oidc', 'saml'] as const).map((protocol) => (
+            <button
+              key={protocol}
+              type="button"
+              className="ql-btn ql-btn-secondary flex-1"
+              disabled={pending || !email.trim()}
+              onClick={() => void handleIdentity(protocol)}
+            >
+              {protocol.toUpperCase()}
+            </button>
+          ))}
+        </div>
+      </details>
       {sandboxAvailable ? (
         <Link to="/sandbox" className="ql-btn ql-btn-secondary mt-3 min-h-11 w-full justify-center">
           {ui.L('Open practice sandbox', 'অনুশীলন স্যান্ডবক্স খুলুন')}

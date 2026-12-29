@@ -45,6 +45,7 @@ interface SessionRow extends SessionRecord {
 }
 
 interface SessionWithUserRow extends SessionRow {
+  missing_mfa: boolean;
   email: string;
   name: string;
   user_status: string;
@@ -74,6 +75,7 @@ function mapSession(row: SessionRow): SessionRecord & { csrfTokenHash: string } 
 }
 
 export interface IssueSessionInput {
+  mfaVerified?: boolean;
   userId: string;
   ip?: string | null;
   userAgent?: string | null;
@@ -108,8 +110,8 @@ export async function issueSession(
     `INSERT INTO sessions (
        user_id, token_hash, csrf_token_hash, ip, user_agent,
        active_organisation_id, active_company_id,
-       created_at, last_seen_at, idle_expires_at, absolute_expires_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $10)
+       created_at, last_seen_at, idle_expires_at, absolute_expires_at, mfa_verified
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $10, $11)
      RETURNING id, token_hash, csrf_token_hash,
                user_id AS "userId", ip, user_agent AS "userAgent",
                active_organisation_id AS "activeOrganisationId",
@@ -128,6 +130,7 @@ export async function issueSession(
       now,
       idleExpiresAt,
       absoluteExpiresAt,
+      input.mfaVerified ?? false,
     ],
   );
 
@@ -151,6 +154,9 @@ export async function resolveSession(
             s.idle_expires_at AS "idleExpiresAt", s.absolute_expires_at AS "absoluteExpiresAt",
             s.revoked_at AS "revokedAt", s.revoked_reason AS "revokedReason",
             s.token_hash, s.csrf_token_hash,
+            NOT s.mfa_verified AND (EXISTS(SELECT 1 FROM user_mfa f WHERE f.user_id=u.id)
+               OR EXISTS(SELECT 1 FROM memberships m JOIN organisations o ON o.id=m.organisation_id
+                WHERE m.user_id=u.id AND m.status='ACTIVE' AND o.status='ACTIVE' AND o.mfa_required)) AS missing_mfa,
             u.email, u.name, u.status AS user_status, u.email_verified_at,
             u.last_login_at AS user_last_login_at, u.created_at AS user_created_at
        FROM sessions s
@@ -171,6 +177,10 @@ export async function resolveSession(
   if (row.absoluteExpiresAt.getTime() <= now.getTime() || row.idleExpiresAt.getTime() <= now.getTime()) {
     await revokeSession(pool, row.id, 'EXPIRED');
     throw new AppError(401, 'SESSION_EXPIRED', 'Your session has expired. Sign in again.');
+  }
+  if (row.missing_mfa) {
+    await revokeSession(pool, row.id, 'MFA_REQUIRED');
+    throw new AppError(401, 'SESSION_EXPIRED', 'Sign in again to verify your identity.');
   }
   if (row.user_status !== 'ACTIVE') {
     await revokeSession(pool, row.id, 'USER_INACTIVE');

@@ -62,7 +62,11 @@ export interface AuthRoutesOptions {
   emailSender?: EmailSender;
 }
 
-function setSessionCookies(reply: FastifyReply, config: AppConfig, issued: AcceptInvitationResult['issued']): void {
+export function setSessionCookies(
+  reply: FastifyReply,
+  config: AppConfig,
+  issued: AcceptInvitationResult['issued'],
+): void {
   if (!issued) return;
   reply.header('set-cookie', [
     sessionCookieHeader(config, issued.token, issued.session.absoluteExpiresAt),
@@ -70,7 +74,7 @@ function setSessionCookies(reply: FastifyReply, config: AppConfig, issued: Accep
   ]);
 }
 
-async function rateLimitOrThrow(
+export async function rateLimitOrThrow(
   reply: FastifyReply,
   pool: import('pg').Pool,
   key: string,
@@ -120,6 +124,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
       },
     );
     await clearRateLimit(app.db, `auth:login:email:${hashEmail(email)}`);
+    if ('challenge' in result) return reply.code(202).send(result);
     setSessionCookies(reply, config, result.issued);
     return buildMeResponse(
       result.user,
@@ -367,12 +372,13 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
         requestId: request.id,
       },
     );
-    const acceptedEmailHash = hashEmail(normaliseEmail(result.response.user.email));
+    const acceptedEmailHash = hashEmail(normaliseEmail(result.email));
     await Promise.all([
       clearRateLimit(app.db, `auth:login:email:${acceptedEmailHash}`),
       clearRateLimit(app.db, `auth:invitation:accept:ip:${request.ip}`),
     ]);
     setSessionCookies(reply, config, result.issued);
+    if (!result.response) return { accepted: true, signInRequired: true };
     return { accepted: true, ...result.response };
   });
 

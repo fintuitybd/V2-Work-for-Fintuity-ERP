@@ -51,7 +51,8 @@ export interface AcceptInvitationInput {
 }
 
 export interface AcceptInvitationResult {
-  response: MeResponse;
+  response: MeResponse | null;
+  email: string;
   issued: IssuedSession | null;
 }
 
@@ -496,7 +497,7 @@ export async function acceptInvitation(
       lastLoginAt: Date | null;
     };
 
-    if (user?.password_hash) {
+    if (user?.password_hash || user?.status === 'ACTIVE') {
       if (input.currentUser?.id !== user.id) {
         throw new AppError(
           409,
@@ -638,6 +639,13 @@ export async function acceptInvitation(
       requestId: context.requestId ?? null,
     });
 
+    // Joining a mandatory organisation must not grant a first-factor-only session or workspace data.
+    const policy = await client.query(
+      `SELECT 1 FROM organisations WHERE id=$1 AND mfa_required AND NOT EXISTS
+         (SELECT 1 FROM sessions WHERE id=$2 AND user_id=$3 AND mfa_verified AND revoked_at IS NULL)`,
+      [invitation.organisation_id, input.currentSessionId ?? null, userId],
+    );
+    if (policy.rowCount) return { signInRequired: true as const, email: invitation.email };
     const memberships = await loadMemberships(client, userId);
     const accessible = await listAccessibleCompanies(client, userId);
     const activeCompany = accessible[0] ?? null;
@@ -707,7 +715,9 @@ export async function acceptInvitation(
     };
   });
 
+  if (result.signInRequired) return { response: null, issued: null, email: result.email };
   return {
+    email: result.userForResponse.email,
     response: buildMeResponse(
       result.userForResponse,
       result.memberships,

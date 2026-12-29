@@ -138,7 +138,8 @@ export function createAuthGuard(config: AppConfig, database: Pool) {
 
     const params = request.params as Record<string, string | undefined>;
     const mutating = isMutating(request.method);
-    if (mutating) assertSameOrigin(request, origins);
+    // The IdP posts a signed response, correlated to a single-use browser-bound request.
+    if (mutating && request.routeOptions.url !== '/api/v1/auth/sso/saml/callback') assertSameOrigin(request, origins);
     if (routeConfig.mode === 'public') {
       const publicExclusion = resolvePilotRouteExclusion(pilotProfile, request.routeOptions.url, params);
       if (publicExclusion) {

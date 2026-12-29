@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { resetQueryCaches } from '../query/cacheReset';
-import { ApiError, authApi } from './api';
+import { ApiError, authApi, type MfaChallenge } from './api';
 import type { AuthCompany, AuthMembership, AuthUser, MeResponse, PilotScopeProfile, ServerPermission } from './types';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'expired' | 'error';
@@ -17,7 +17,7 @@ interface AuthContextValue {
   hasCompany: boolean;
   pilotScopeProfile: PilotScopeProfile;
   excludedSections: readonly string[];
-  login: (email: string, password: string) => Promise<MeResponse>;
+  login: (email: string, password: string) => Promise<MeResponse | MfaChallenge>;
   sandboxLogin: () => Promise<MeResponse>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -93,8 +93,9 @@ export function AuthProvider({
   }, []);
 
   const login = useCallback(
-    async (email: string, password: string): Promise<MeResponse> => {
+    async (email: string, password: string): Promise<MeResponse | MfaChallenge> => {
       const response = await authApi.login(email, password);
+      if ('challenge' in response) return response;
       resetQueryCaches();
       applyMe(response);
       setStatus('authenticated');

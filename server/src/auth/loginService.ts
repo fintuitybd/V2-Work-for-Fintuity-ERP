@@ -2,7 +2,8 @@ import type { Pool } from 'pg';
 import type { AppConfig } from '../config.ts';
 import { AppError } from '../errors.ts';
 import { withTenantContext, withTransaction } from '../db/transaction.ts';
-import { listAccessibleCompanies, loadMemberships } from './access.ts';
+import { beginMfa, checkProof, invalidFactor, type Proof } from './mfaService.ts';
+import { listAccessibleCompanies, loadMemberships, loadUserById } from './access.ts';
 import { writeAuditEvent } from './audit.ts';
 import { assertPasswordPolicy, hashPassword, verifyDummyPassword, verifyPassword } from './password.ts';
 import { issueSession, revokeSession, type IssuedSession, type SessionUserRow } from './session.ts';
@@ -18,15 +19,10 @@ export interface AuthContext {
 
 interface LoginUserRow {
   id: string;
-  email: string;
-  name: string;
   status: string;
-  email_verified_at: Date | null;
   password_hash: string | null;
   failed_login_attempts: number;
   locked_until: Date | null;
-  last_login_at: Date | null;
-  created_at: Date;
 }
 
 export interface LoginResult {
@@ -43,22 +39,9 @@ function genericLoginError(): AppError {
   return new AppError(401, 'INVALID_CREDENTIALS', GENERIC_LOGIN_ERROR);
 }
 
-function toSessionUser(row: LoginUserRow): SessionUserRow {
-  return {
-    id: row.id,
-    email: row.email,
-    name: row.name,
-    status: row.status,
-    emailVerifiedAt: row.email_verified_at,
-    lastLoginAt: row.last_login_at,
-    createdAt: row.created_at,
-  };
-}
-
 async function findLoginUser(pool: Pool, email: string): Promise<LoginUserRow | null> {
   const result = await pool.query<LoginUserRow>(
-    `SELECT id, email, name, status, email_verified_at, password_hash,
-            failed_login_attempts, locked_until, last_login_at, created_at
+    `SELECT id, status, password_hash, failed_login_attempts, locked_until
        FROM users
       WHERE lower(email) = $1
       LIMIT 1`,
@@ -72,7 +55,7 @@ export async function loginWithPassword(
   config: AppConfig,
   input: { email: string; password: string },
   context: AuthContext,
-): Promise<LoginResult> {
+) {
   const email = normaliseEmail(input.email);
   const user = await findLoginUser(pool, email);
   const emailHash = hashEmail(email);
@@ -139,6 +122,20 @@ export async function loginWithPassword(
     throw genericLoginError();
   }
 
+  return finishLogin(pool, config, user.id, context, { passwordHash: user.password_hash! });
+}
+
+type LoginEvidence = { passwordHash: string } | { membershipId: string } | { proof: Proof };
+
+export async function finishLogin(
+  pool: Pool,
+  config: AppConfig,
+  userId: string,
+  context: AuthContext,
+  evidence: LoginEvidence,
+) {
+  const user = await loadUserById(pool, userId);
+  if (!user || user.status !== 'ACTIVE') throw genericLoginError();
   const memberships = await loadMemberships(pool, user.id);
   const companies = await listAccessibleCompanies(pool, user.id);
   const activeCompany = companies[0] ?? null;
@@ -148,7 +145,26 @@ export async function loginWithPassword(
       ? withTenantContext(pool, { companyId: activeCompany.id, organisationId: activeCompany.organisationId }, fn)
       : withTransaction(pool, fn);
 
-  const result = await txRunner(async (client) => {
+  return txRunner(async (client) => {
+    const locked = await client.query<{ password_hash: string | null }>(
+      "SELECT password_hash FROM users WHERE id=$1 AND status='ACTIVE' AND (locked_until IS NULL OR locked_until<=now()) FOR UPDATE",
+      [user.id],
+    );
+    if (!locked.rowCount || ('passwordHash' in evidence && evidence.passwordHash !== locked.rows[0]?.password_hash))
+      throw genericLoginError();
+    const verified = 'proof' in evidence ? await checkProof(client, config, user.id, evidence.proof) : undefined;
+    const membershipId = 'membershipId' in evidence ? evidence.membershipId : verified?.membershipId;
+    if (membershipId) {
+      const active = await client.query(
+        "SELECT m.id FROM memberships m JOIN organisations o ON o.id=m.organisation_id WHERE m.user_id=$1 AND m.id=$2 AND m.status='ACTIVE' AND o.status='ACTIVE' AND m.sso_subject IS NOT NULL",
+        [user.id, membershipId],
+      );
+      if (!active.rowCount) throw invalidFactor();
+    }
+    if (!verified) {
+      const pending = await beginMfa(client, config, user, 'login', null, membershipId);
+      if (pending) return pending;
+    }
     await client.query(
       `UPDATE users
           SET last_login_at = now(), failed_login_attempts = 0, locked_until = NULL
@@ -159,6 +175,7 @@ export async function loginWithPassword(
       client,
       {
         userId: user.id,
+        mfaVerified: Boolean(verified),
         ip: context.ip ?? null,
         userAgent: context.userAgent ?? null,
         activeOrganisationId: activeCompany?.organisationId ?? null,
@@ -174,21 +191,20 @@ export async function loginWithPassword(
       action: 'auth.login.succeeded',
       entityType: 'session',
       entityId: issued.session.id,
-      after: { emailVerified: Boolean(user.email_verified_at) },
+      after: { emailVerified: Boolean(user.emailVerifiedAt) },
       ip: context.ip ?? null,
       userAgent: context.userAgent ?? null,
       requestId: context.requestId ?? null,
     });
-    return issued;
+    return {
+      issued,
+      user: { ...user, lastLoginAt: new Date() },
+      memberships,
+      companies,
+      activeCompanyId: activeCompany?.id ?? null,
+      recoveryCodes: verified?.recoveryCodes,
+    };
   });
-
-  return {
-    issued: result,
-    user: { ...toSessionUser(user), lastLoginAt: new Date() },
-    memberships,
-    companies,
-    activeCompanyId: activeCompany?.id ?? null,
-  };
 }
 
 export async function logoutSession(
@@ -242,15 +258,17 @@ export async function changePassword(
     const nextHash = await hashPassword(input.newPassword, config);
 
     const currentSession = await client.query<{
+      mfa_verified: boolean;
       active_organisation_id: string | null;
       active_company_id: string | null;
     }>(
-      `SELECT active_organisation_id, active_company_id
+      `SELECT mfa_verified,active_organisation_id, active_company_id
          FROM sessions
         WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
         FOR UPDATE`,
       [input.sessionId, input.userId],
     );
+    if (!currentSession.rows[0]) throw genericLoginError();
     const activeOrgId = currentSession.rows[0]?.active_organisation_id ?? null;
     const activeCompanyId = currentSession.rows[0]?.active_company_id ?? null;
 
@@ -261,6 +279,7 @@ export async function changePassword(
         WHERE id = $1`,
       [input.userId, nextHash],
     );
+    await client.query('DELETE FROM identity_challenges WHERE user_id=$1', [input.userId]);
     const revoked = await client.query(
       `UPDATE sessions
           SET revoked_at = now(), revoked_reason = 'PASSWORD_CHANGED'
@@ -272,6 +291,7 @@ export async function changePassword(
       client,
       {
         userId: input.userId,
+        mfaVerified: currentSession.rows[0].mfa_verified,
         ip: context.ip ?? null,
         userAgent: context.userAgent ?? null,
         activeOrganisationId: activeOrgId,

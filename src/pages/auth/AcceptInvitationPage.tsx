@@ -49,10 +49,15 @@ export default function AcceptInvitationPage() {
     setSuccess(null);
     setPending(true);
     try {
-      await authApi.acceptInvitation(token, {
+      const accepted = await authApi.acceptInvitation(token, {
         ...(name.trim() ? { name: name.trim() } : {}),
         ...(auth.status !== 'authenticated' ? { password } : {}),
       });
+      if ('signInRequired' in accepted) {
+        auth.markSignedOut();
+        navigate('/login', { replace: true });
+        return;
+      }
       await auth.refresh();
       setSuccess(ui.L('Invitation accepted. Opening your workspace…', 'আমন্ত্রণ গৃহীত হয়েছে। ওয়ার্কস্পেস খোলা হচ্ছে…'));
       navigate('/app', { replace: true });

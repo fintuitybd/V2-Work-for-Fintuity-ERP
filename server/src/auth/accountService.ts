@@ -127,6 +127,7 @@ export async function resetPassword(
     assertPasswordPolicy(newPassword, config, { email: row.email, name: row.name });
     await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [row.user_id]);
     const passwordHash = await hashPassword(newPassword, config);
+    await client.query('DELETE FROM identity_challenges WHERE user_id=$1', [row.user_id]);
 
     await client.query(
       `UPDATE users

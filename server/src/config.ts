@@ -35,6 +35,29 @@ const postgresUrl = z
     }
   });
 
+const trustedUrl = z.string().url().startsWith('https://');
+const enterpriseDirectory = z
+  .array(
+    z
+      .object({
+        organisationId: z.uuid(),
+        verifiedDomain: z
+          .string()
+          .toLowerCase()
+          .regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/),
+        scimToken: z.string().min(32).optional(),
+        oidc: z.object({ issuer: trustedUrl, clientId: z.string().min(1), clientSecret: z.string().min(1) }).optional(),
+        saml: z.object({ issuer: z.string().min(1), entryPoint: trustedUrl, idpCert: z.string().min(1) }).optional(),
+      })
+      .strict(),
+  )
+  .refine((entries) => {
+    const domains = entries.map((e) => e.verifiedDomain);
+    const tokens = entries.flatMap((e) => (e.scimToken ? [e.scimToken] : []));
+    return new Set(domains).size === domains.length && new Set(tokens).size === tokens.length;
+  });
+export type EnterpriseDirectory = z.infer<typeof enterpriseDirectory>[number];
+
 const appOrigin = z
   .string({ error: 'APP_ORIGIN must be an absolute http(s) URL' })
   .url('APP_ORIGIN must be an absolute http(s) URL')
@@ -63,6 +86,11 @@ const environmentSchema = z.object({
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
 
   // Browser/integration origin. Used for same-origin mutation checks and invitation links.
+  MFA_ENCRYPTION_KEY: z
+    .string()
+    .regex(/^[a-fA-F0-9]{64}$/)
+    .optional(),
+  ENTERPRISE_IDENTITY_JSON: z.string().optional(),
   APP_ORIGIN: appOrigin.default('http://localhost:3000'),
 
   // Sessions are opaque, server-side records. The idle window slides on authenticated activity;
@@ -175,6 +203,8 @@ export interface AppConfig {
   shutdownTimeoutMs: number;
   serviceName: string;
   serviceVersion: string;
+  mfaEncryptionKey?: string | undefined;
+  enterpriseDirectory?: EnterpriseDirectory[];
   appOrigin: string;
   sessionCookieName: string;
   csrfCookieName: string;
@@ -270,6 +300,14 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   const env = parsed.data;
+  let directory: EnterpriseDirectory[];
+  try {
+    directory = enterpriseDirectory.parse(JSON.parse(env.ENTERPRISE_IDENTITY_JSON ?? '[]'));
+  } catch {
+    throw new ConfigurationError([
+      'ENTERPRISE_IDENTITY_JSON must contain valid verified enterprise domains and unique tokens.',
+    ]);
+  }
   const sandboxEnabled = env.NODE_ENV !== 'production' && env.ALLOW_SANDBOX_LOGIN === 'true';
   const sandbox =
     env.SANDBOX_USER_ID && env.SANDBOX_ORGANISATION_ID && env.SANDBOX_COMPANY_ID
@@ -346,6 +384,8 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     shutdownTimeoutMs: env.SHUTDOWN_TIMEOUT_MS,
     serviceName: 'ledgervault-api',
     serviceVersion: '0.1.0',
+    enterpriseDirectory: directory,
+    mfaEncryptionKey: env.MFA_ENCRYPTION_KEY,
     appOrigin: env.APP_ORIGIN.replace(/\/+$/, ''),
     sessionCookieName: env.SESSION_COOKIE_NAME,
     csrfCookieName: env.CSRF_COOKIE_NAME,

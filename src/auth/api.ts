@@ -108,7 +108,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     if (csrf) headers['x-csrf-token'] = csrf;
   }
   const autoIdemFingerprint =
-    method === 'POST' && !headers['Idempotency-Key'] && !headers['idempotency-key']
+    method === 'POST' && !path.startsWith('/auth/') && !headers['Idempotency-Key'] && !headers['idempotency-key']
       ? `${method}:${path}:${serializedBody}`
       : null;
   if (autoIdemFingerprint) {
@@ -163,10 +163,17 @@ export interface CreateInvitationPayload {
   companyIds: string[];
 }
 
+export interface MfaChallenge {
+  mfaRequired: true;
+  challenge: string;
+  secret?: string;
+  options?: import('@simplewebauthn/browser').PublicKeyCredentialRequestOptionsJSON;
+}
+
 export const authApi = {
   me: () => apiRequest<MeResponse>('/auth/me', { authFailureEvent: false }),
   login: (email: string, password: string) =>
-    apiRequest<MeResponse>('/auth/login', {
+    apiRequest<MeResponse | MfaChallenge>('/auth/login', {
       method: 'POST',
       body: { email, password },
       authFailureEvent: false,
@@ -195,8 +202,7 @@ export const authApi = {
       body: { token },
       authFailureEvent: false,
     }),
-  resendVerification: () =>
-    apiRequest<{ message: string }>('/auth/resend-verification', { method: 'POST' }),
+  resendVerification: () => apiRequest<{ message: string }>('/auth/resend-verification', { method: 'POST' }),
   changePassword: (currentPassword: string, newPassword: string) =>
     apiRequest<{ message: string }>('/auth/change-password', {
       method: 'POST',
@@ -207,11 +213,14 @@ export const authApi = {
       authFailureEvent: false,
     }),
   acceptInvitation: (token: string, input: { name?: string; password?: string }) =>
-    apiRequest<MeResponse & { accepted: true }>('/auth/invitations/accept', {
-      method: 'POST',
-      body: { token, ...input },
-      authFailureEvent: false,
-    }),
+    apiRequest<(MeResponse & { accepted: true }) | { accepted: true; signInRequired: true }>(
+      '/auth/invitations/accept',
+      {
+        method: 'POST',
+        body: { token, ...input },
+        authFailureEvent: false,
+      },
+    ),
   sessions: () => apiRequest<{ sessions: SessionSummary[] }>('/auth/sessions'),
   revokeSession: (sessionId: string) =>
     apiRequest<{ revoked: boolean; current: boolean }>(`/auth/sessions/${sessionId}`, {

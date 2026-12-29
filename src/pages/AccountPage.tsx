@@ -11,6 +11,7 @@ import { formatPoisha } from '../core/money';
 import type { AppSettings } from '../core/types';
 import { usePreferences } from '../preferences/AppPreferences';
 import { PageHeader } from '../shell/PageHeader';
+import { SecurityFactors } from './SecurityFactors';
 import { DisplayPreferences } from './DisplayPreferences';
 
 function formatInstant(value: string, locale: AppSettings['locale']): string {
@@ -229,6 +230,10 @@ export default function AccountPage() {
             </div>
           </dl>
         </section>
+      ) : null}
+
+      {securityOnly && !auth.user?.email.endsWith('@sandbox.invalid') ? (
+        <SecurityFactors key={auth.user?.id + ':' + auth.activeMembership?.organisationId} L={L} />
       ) : null}
 
       <DisplayPreferences

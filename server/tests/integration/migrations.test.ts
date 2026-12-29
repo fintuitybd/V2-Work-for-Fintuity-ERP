@@ -69,6 +69,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0039_tenant_rls_policies',
       '0040_account_period_balances',
       '0041_attachments_vault',
+      '0042_enterprise_identity_mfa_sso',
     ]);
     expect(first.alreadyApplied).toBe(0);
 
@@ -199,7 +200,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const second = await migrateUp({ pool: database.pool, nodeEnv: 'test' });
     expect(second.applied).toEqual([]);
-    expect(second.alreadyApplied).toBe(41);
+    expect(second.alreadyApplied).toBe(42);
   });
 
   it('enforces status checks, foreign keys and append-only audit events', async () => {
@@ -532,8 +533,9 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
   }, 90_000);
 
   it('rolls back on a development database and can reapply cleanly', async () => {
-    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 41 });
+    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 42 });
     expect(down.rolledBack).toEqual([
+      '0042_enterprise_identity_mfa_sso',
       '0041_attachments_vault',
       '0040_account_period_balances',
       '0039_tenant_rls_policies',
@@ -626,6 +628,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0039_tenant_rls_policies',
       '0040_account_period_balances',
       '0041_attachments_vault',
+      '0042_enterprise_identity_mfa_sso',
     ]);
   }, 90_000);
 
@@ -635,16 +638,16 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     try {
       const cleanFirst = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanFirst.applied).toHaveLength(41);
+      expect(cleanFirst.applied).toHaveLength(42);
       expect(cleanFirst.alreadyApplied).toBe(0);
 
       const cleanStatus = await migrationStatus({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanStatus).toHaveLength(41);
+      expect(cleanStatus).toHaveLength(42);
       expect(cleanStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const cleanRerun = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
       expect(cleanRerun.applied).toEqual([]);
-      expect(cleanRerun.alreadyApplied).toBe(41);
+      expect(cleanRerun.alreadyApplied).toBe(42);
 
       const cleanSnapshot = await captureControlSnapshot(cleanDb.pool);
 
@@ -1034,16 +1037,17 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         '0039_tenant_rls_policies',
         '0040_account_period_balances',
         '0041_attachments_vault',
+        '0042_enterprise_identity_mfa_sso',
       ]);
       expect(upgrade.alreadyApplied).toBe(28);
 
       const upgradeStatus = await migrationStatus({ pool, nodeEnv: 'test' });
-      expect(upgradeStatus).toHaveLength(41);
+      expect(upgradeStatus).toHaveLength(42);
       expect(upgradeStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const upgradeRerun = await migrateUp({ pool, nodeEnv: 'test' });
       expect(upgradeRerun.applied).toEqual([]);
-      expect(upgradeRerun.alreadyApplied).toBe(41);
+      expect(upgradeRerun.alreadyApplied).toBe(42);
 
       const postUpgrade = await captureControlSnapshot(pool);
       expect(postUpgrade.migrations).toEqual(cleanSnapshot.migrations);

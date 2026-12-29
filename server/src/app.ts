@@ -8,6 +8,7 @@ import { wrapPoolWithTenantContext } from './db/transaction.ts';
 import { createErrorHandler, type ErrorEnvelope } from './errors.ts';
 import { createAuthGuard, validateAuthRouteOptions, wrapCompanyRouteWithTenantContext } from './auth/context.ts';
 import type { EmailSender } from './auth/email.ts';
+import { ssoAndMfaRoutes } from './routes/ssoAndMfa.ts';
 import { safeRequestPath } from './redact.ts';
 import { authRoutes } from './routes/auth.ts';
 import { companyRoutes } from './routes/companies.ts';
@@ -144,6 +145,7 @@ export async function buildApp(options: BuildAppOptions) {
   });
   await app.register(metaRoutes, { prefix: '/api/v1' });
   await app.register(publicRoutes, { prefix: '/api/v1' });
+  await app.register(ssoAndMfaRoutes, { config });
   await app.register(authRoutes, {
     prefix: '/api/v1',
     config,
