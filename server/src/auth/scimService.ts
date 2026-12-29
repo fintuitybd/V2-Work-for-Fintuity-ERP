@@ -162,6 +162,13 @@ async function handleUser(
   }
   const status = method === 'DELETE' ? 'REMOVED' : active ? 'ACTIVE' : 'SUSPENDED';
   await client.query('UPDATE memberships SET status=$3 WHERE organisation_id=$1 AND id=$2', [org, target, status]);
+  if (status === 'REMOVED') {
+    // Suspension is reversible. Permanent removal requires fresh company grants on reactivation.
+    await client.query(
+      "UPDATE company_memberships SET status='REVOKED', revoked_at=coalesce(revoked_at,now()), revoked_by=NULL WHERE organisation_id=$1 AND membership_id=$2 AND status<>'REVOKED'",
+      [org, target],
+    );
+  }
   if (!active) {
     await revokeAllUserSessions(client, row.user_id, 'SCIM_DEPROVISIONED');
     await client.query('DELETE FROM identity_challenges WHERE user_id=$1', [row.user_id]);

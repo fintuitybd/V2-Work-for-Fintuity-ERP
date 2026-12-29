@@ -4,7 +4,7 @@ import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simp
 import type { Pool, PoolClient } from 'pg';
 import type { AppConfig } from '../config.ts';
 import { AppError } from '../errors.ts';
-import { withTransaction } from '../db/transaction.ts';
+import { getActiveTenantContext, withTransaction } from '../db/transaction.ts';
 import { writeAuditEvent } from './audit.ts';
 import { generateToken, hashToken } from './tokens.ts';
 import { authenticatePasskey, passkeyOptions, registerPasskey } from './webauthnService.ts';
@@ -124,6 +124,7 @@ async function activate(client: PoolClient, id: string, encrypted?: string, step
   );
   await client.query('DELETE FROM identity_challenges WHERE user_id=$1', [id]);
   await writeAuditEvent(client, {
+    ...getActiveTenantContext(),
     actorUserId: id,
     action: 'auth.mfa.enrolled',
     entityType: 'user',
@@ -186,7 +187,13 @@ export async function checkProof(client: PoolClient, config: AppConfig, id: stri
       [id, hashToken(proof.code)],
     );
     if (!spent.rowCount) throw invalidFactor();
-    await writeAuditEvent(client, { actorUserId: id, action: 'auth.mfa.recovered', entityType: 'user', entityId: id });
+    await writeAuditEvent(client, {
+      ...getActiveTenantContext(),
+      actorUserId: id,
+      action: 'auth.mfa.recovered',
+      entityType: 'user',
+      entityId: id,
+    });
   } else throw invalidFactor();
   return { membershipId: data.membershipId, recoveryCodes: undefined };
 }

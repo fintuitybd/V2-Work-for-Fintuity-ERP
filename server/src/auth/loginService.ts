@@ -60,14 +60,17 @@ export async function loginWithPassword(
   const user = await findLoginUser(pool, email);
   const emailHash = hashEmail(email);
 
-  if (!user || user.status !== 'ACTIVE') {
+  if (!user || user.status !== 'ACTIVE' || !user.password_hash) {
     await verifyDummyPassword(input.password);
     await writeAuditEvent(pool, {
       action: 'auth.login.failed',
       entityType: 'user',
       entityId: user?.id ?? null,
       actorUserId: user?.id ?? null,
-      after: { reason: user ? 'inactive_account' : 'unknown_email', emailHash },
+      after: {
+        reason: !user ? 'unknown_email' : user.status !== 'ACTIVE' ? 'inactive_account' : 'password_unavailable',
+        emailHash,
+      },
       ip: context.ip ?? null,
       userAgent: context.userAgent ?? null,
       requestId: context.requestId ?? null,
@@ -90,7 +93,7 @@ export async function loginWithPassword(
     throw genericLoginError();
   }
 
-  const passwordMatches = user.password_hash ? await verifyPassword(user.password_hash, input.password) : false;
+  const passwordMatches = await verifyPassword(user.password_hash, input.password);
 
   if (!passwordMatches) {
     await withTransaction(pool, async (client) => {
@@ -122,7 +125,7 @@ export async function loginWithPassword(
     throw genericLoginError();
   }
 
-  return finishLogin(pool, config, user.id, context, { passwordHash: user.password_hash! });
+  return finishLogin(pool, config, user.id, context, { passwordHash: user.password_hash });
 }
 
 type LoginEvidence = { passwordHash: string } | { membershipId: string } | { proof: Proof };

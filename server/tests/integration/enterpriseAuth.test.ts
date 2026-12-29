@@ -12,6 +12,8 @@ import {
   authHeaders,
   cookiesFromResponse,
   login,
+  seedCompany,
+  seedCompanyMembership,
   seedMembership,
   seedOrganisation,
   seedUser,
@@ -67,6 +69,7 @@ describe.skipIf(!testDatabaseUrl())('enterprise identity', () => {
     const email = 'owner@staff.test';
     const id = await seedUser(db.pool, { email, name: 'Owner' });
     await seedMembership(db.pool, org, id, 'OWNER');
+    const company = await seedCompany(db.pool, org, 'Recovery company');
     const headers = authHeaders((await login(app, email)).cookies);
     const setup = await post('mfa/enroll', {}, headers);
     expect(setup.statusCode).toBe(200);
@@ -86,6 +89,11 @@ describe.skipIf(!testDatabaseUrl())('enterprise identity', () => {
     const success = await verify(recovery);
     expect(success.statusCode).toBe(200);
     expect(cookiesFromResponse(success.headers).session).toBeTruthy();
+    const audit = await db.pool.query(
+      "SELECT company_id FROM audit_events WHERE actor_user_id=$1 AND action='auth.mfa.recovered'",
+      [id],
+    );
+    expect(audit.rows[0].company_id).toBe(company);
     expect((await verify(recovery, (await signIn(email)).json().challenge)).statusCode).toBe(401);
   });
 
@@ -160,6 +168,15 @@ describe.skipIf(!testDatabaseUrl())('enterprise identity', () => {
     const created = await scim('POST', 'Users', { userName: email, displayName: 'Managed' });
     expect(created.statusCode, created.body).toBe(201);
     const id = created.json().id;
+    const company = await seedCompany(db.pool, org, 'Managed company');
+    await seedCompanyMembership(db.pool, org, company, id);
+    const grantStatus = async () =>
+      (
+        await db.pool.query('SELECT status FROM company_memberships WHERE membership_id=$1 AND company_id=$2', [
+          id,
+          company,
+        ])
+      ).rows[0].status;
     expect(
       (await scim('GET', 'Users?filter=' + encodeURIComponent('userName eq "' + email + '"'))).json().totalResults,
     ).toBe(1);
@@ -188,6 +205,7 @@ describe.skipIf(!testDatabaseUrl())('enterprise identity', () => {
       challenge: primary.json().challenge,
       code: otp(primary.json().secret),
     });
+    expect(verified.statusCode, verified.body).toBe(200);
     const headers = authHeaders(cookiesFromResponse(verified.headers));
     const me = () => app.inject({ url: '/api/v1/auth/me', headers });
     expect((await me()).statusCode).toBe(200);
@@ -201,6 +219,23 @@ describe.skipIf(!testDatabaseUrl())('enterprise identity', () => {
     await expect(issue()).rejects.toThrow();
     expect((await scim('GET', groupUrl)).json().members).toEqual([]);
     expect((await scim('DELETE', groupUrl)).statusCode).toBe(204);
+    expect(await grantStatus()).toBe('ACTIVE');
+    expect((await scim('DELETE', 'Users/' + id)).statusCode).toBe(204);
+    expect(await grantStatus()).toBe('REVOKED');
+  });
+
+  it('does not lock passwordless users out of SSO after password attempts', async () => {
+    const email = 'sso-only@staff.test';
+    const entry = { organisationId: org, verifiedDomain: 'staff.test', oidc };
+    const identity = { email, issuer: oidc.issuer, subject: 'sso-only' };
+    await bindIdentity(db.pool, entry, identity);
+    for (let i = 0; i < 5; i++) expect((await signIn(email)).statusCode).toBe(401);
+    const ticket = await bindIdentity(db.pool, entry, identity);
+    const result = await post('sso/complete', {}, { cookie: 'sso_ticket=' + ticket });
+    expect(result.statusCode).toBe(200);
+    expect(cookiesFromResponse(result.headers).session).toBeTruthy();
+    const account = await db.pool.query('SELECT failed_login_attempts,locked_until FROM users WHERE email=$1', [email]);
+    expect(account.rows[0]).toEqual({ failed_login_attempts: 0, locked_until: null });
   });
 
   it('starts a SAML redirect and refuses an invalid assertion with matching RelayState', async () => {
