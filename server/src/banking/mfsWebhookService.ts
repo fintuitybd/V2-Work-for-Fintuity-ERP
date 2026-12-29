@@ -1,3 +1,4 @@
+import { publishEvent } from '../platform/webhookService.ts';
 import crypto from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { getActiveTenantContext, withTenantContext, withTransaction } from '../db/transaction.ts';
@@ -1176,6 +1177,7 @@ async function processMfsWebhookWithinTransaction(
          ) VALUES ($1,$2,$3,$4,$5,0,$6)`,
       [input.companyId, receiptId, targetInvoiceId, valueDate, grossAmountPoisha.toString(), actorUserId],
     );
+    await publishEvent(client, input.companyId, 'payment.received', receiptId);
   }
 
   // 3. Auto-create matched bank_statement_lines record with serialized line_no per bank account
@@ -2371,6 +2373,7 @@ export async function decideMfsSuspenseAllocation(
       [input.companyId, sr.id, input.actorUserId, note, clearingJournal.id, targetPeriod.period_id],
     );
 
+    await publishEvent(client, input.companyId, 'payment.received', receiptId);
     const linkedInvoiceId = parsedAllocations.length === 1 ? parsedAllocations[0]!.documentId : null;
     await client.query(
       `UPDATE mfs_webhook_events

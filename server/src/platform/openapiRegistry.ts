@@ -49,7 +49,15 @@ function jsonContent(value: z.ZodType) {
 }
 const error = {
   description: 'Request rejected',
-  content: jsonContent(z.object({ code: z.string(), message: z.string(), traceId: z.string() })),
+  content: jsonContent(
+    z.object({
+      code: z.string(),
+      message: z.string(),
+      traceId: z.string(),
+      fieldErrors: z.record(z.string(), z.array(z.string())).optional(),
+      details: z.unknown().optional(),
+    }),
+  ),
 };
 
 export function generateOpenApi() {

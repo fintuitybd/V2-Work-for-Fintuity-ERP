@@ -2070,11 +2070,47 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
       expect(list.json().invoices).toContainEqual(
         expect.objectContaining({ id: invoice.id, grossMinor: invoice.grossPoisha }),
       );
-      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2), { timeout: 8000 });
+      // Exercise the separate cheque clearing receipt path with an idempotent retry.
+      const ar = await authed(app, fixture.ownerCookies, 'POST', base + '/accounts', {
+        code: '1285',
+        nameEn: 'Receivables for cheque tests',
+        accountType: 'ASSET',
+        subCategory: 'CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'AR',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(ar.statusCode, ar.body).toBe(201);
+      const registration = await authed(app, fixture.ownerCookies, 'POST', base + '/pdc-cheques', {
+        direction: 'INBOUND',
+        chequeNumber: 'API-PDC-1',
+        chequeDate: '2026-11-21',
+        issueOrReceiptDate: '2026-11-19',
+        bankAccountId: fixture.bankAccountId,
+        partyId: fixture.partyId,
+        amount: '10.00',
+        targetDocumentId: invoice.id,
+        drawerBankName: 'Test Bank',
+      });
+      expect(registration.statusCode, registration.body).toBe(201);
+      const clear = () =>
+        authedWithHeaders(
+          fixture.ownerCookies,
+          'POST',
+          base + '/pdc-cheques/' + registration.json().cheque.id + '/clear',
+          { clearingDate: '2026-11-21' },
+          { 'idempotency-key': 'api-pdc-clear' },
+        );
+      const cleared = await clear();
+      expect(cleared.statusCode, cleared.body).toBe(200);
+      expect((await clear()).json().cheque.settlementReceiptId).toBe(cleared.json().cheque.settlementReceiptId);
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3), { timeout: 8000 });
       expect(send.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ type: 'invoice.posted', resourceId: invoice.id }),
           expect.objectContaining({ type: 'payment.received', resourceId: receipt.json().receipt.id }),
+          expect.objectContaining({ type: 'payment.received', resourceId: cleared.json().cheque.settlementReceiptId }),
         ]),
       );
       expect(

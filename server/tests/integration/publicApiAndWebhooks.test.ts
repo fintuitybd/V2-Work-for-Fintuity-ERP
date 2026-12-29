@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { publishEvent } from '../../src/platform/webhookService.ts';
 import { createHmac, randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, it, expect, vi } from 'vitest';
@@ -118,6 +119,25 @@ describe.skipIf(!testDatabaseUrl())('public API v2 and signed deliveries', () =>
       headers: { 'x-api-key': apiKey, ...(key ? { 'idempotency-key': key } : {}) },
     });
 
+  it('describes validation fields and journal conflict details in OpenAPI', async () => {
+    const spec = (await app.inject('/api/v2/openapi.json')).json();
+    const responses = spec.paths['/companies/{companyId}/journals/{journalId}/post'].post.responses;
+    const { apiKey } = await issue(['journals:write']);
+    const invalid = await post('invalid', apiKey, 'invalid-journal');
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json().fieldErrors.journalId).toBeDefined();
+    expect(z.fromJSONSchema(responses[400].content['application/json'].schema).parse(invalid.json())).toEqual(
+      invalid.json(),
+    );
+    const id = await draft();
+    expect((await post(id, apiKey, 'contract-original')).statusCode).toBe(200);
+    const conflict = await post(id, apiKey, 'contract-new');
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json().details.journalNumber).toBeTruthy();
+    expect(z.fromJSONSchema(responses[409].content['application/json'].schema).parse(conflict.json())).toEqual(
+      conflict.json(),
+    );
+  });
   it('honors grant changes and dimensions on existing keys and rejects a forbidden scope', async () => {
     const user = f.users.alphaAccountant;
     const { apiKey } = await issue(['sales:read', 'journals:write'], 'api_key', 60, user);
@@ -156,7 +176,8 @@ describe.skipIf(!testDatabaseUrl())('public API v2 and signed deliveries', () =>
       expect(first.statusCode, first.body).toBe(200);
       expect(first.json()).toMatchObject({ id, replayed: false });
       expect((await post(id, apiKey, 'key-1')).json()).toMatchObject({ id, replayed: true });
-      const conflict = await post(await draft(), apiKey, 'key-1');
+      const other = await draft();
+      const conflict = await post(other, apiKey, 'key-1');
       expect(conflict.statusCode, conflict.body).toBe(409);
       expect(conflict.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
       await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1), { timeout: 8000 });
@@ -174,6 +195,10 @@ describe.skipIf(!testDatabaseUrl())('public API v2 and signed deliveries', () =>
       );
       expect(jobs.rows).toEqual([{ retry_limit: 5, retry_backoff: true, dead_letter: 'webhook.delivery.dlq' }]);
       expect((await admin('webhooks/' + subId + '/revoke')).statusCode).toBe(204);
+      expect((await post(other, apiKey, 'key-2')).statusCode).toBe(200);
+      const postedConflict = await post(other, apiKey, 'key-1');
+      expect(postedConflict.statusCode).toBe(409);
+      expect(postedConflict.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
     } finally {
       send.mockRestore();
     }

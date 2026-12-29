@@ -1,5 +1,6 @@
+import * as webhookService from '../../src/platform/webhookService.ts';
 import { randomUUID, createHmac } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/app.ts';
 import { createLogger } from '../../src/logger.ts';
 import { migrateUp } from '../../src/migrations/runner.ts';
@@ -454,7 +455,11 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
     expect(bankLineRes.rows[0]!.match_score).toBe(100);
   });
 
-  it('enforces idempotency on duplicate webhook events without double-posting', async () => {
+  it('enforces idempotency on duplicate webhook events without double-posting', async ({ onTestFinished }) => {
+    const publish = vi.spyOn(webhookService, 'publishEvent');
+    onTestFinished(() => {
+      publish.mockRestore();
+    });
     const invoiceId = await createPostedInvoice('5000.00');
     const secret = getWebhookSecret('BKASH');
     const trxId = `IDEM-${randomUUID().slice(0, 8)}`;
@@ -488,6 +493,9 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
     expect(secondRes.json().replayed).toBe(true);
     expect(secondRes.json().journalId).toBe(journalId);
 
+    expect(
+      publish.mock.calls.filter(([, company, type]) => company === fixture.companyId && type === 'payment.received'),
+    ).toHaveLength(1);
     // Verify only ONE event row exists
     const eventCount = await database.pool.query<{ count: string }>(
       `SELECT count(*)::text AS count FROM mfs_webhook_events WHERE company_id = $1 AND external_trx_id = $2`,
@@ -628,7 +636,13 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
     expect(first.netSettledBdt).toBeDefined();
   });
 
-  it('routes unidentified webhooks to 2195 suspense without touching oldest customer, blocks generic suspense bypass, and clears via maker-checker approval (FLOW-002)', async () => {
+  it('routes unidentified webhooks to 2195 suspense without touching oldest customer, blocks generic suspense bypass, and clears via maker-checker approval (FLOW-002)', async ({
+    onTestFinished,
+  }) => {
+    const publish = vi.spyOn(webhookService, 'publishEvent');
+    onTestFinished(() => {
+      publish.mockRestore();
+    });
     const controllerSuffix = randomUUID().slice(0, 6);
     const controllerEmail = `controller-${controllerSuffix}@example.test`;
     const controllerId = await seedUser(database.pool, {
@@ -891,6 +905,12 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
     const approveBody = checkerApprove.json();
     expect(approveBody.event.settlementStatus).toBe('ALLOCATED_FROM_SUSPENSE');
     expect(approveBody.receiptId).toBeTruthy();
+    expect(publish).toHaveBeenCalledWith(
+      expect.anything(),
+      fixture.companyId,
+      'payment.received',
+      approveBody.receiptId,
+    );
     expect(approveBody.clearingJournalId).toBeTruthy();
 
     const clearingLinesRes = await database.pool.query<{

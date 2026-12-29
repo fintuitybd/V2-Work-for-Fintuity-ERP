@@ -1,3 +1,4 @@
+import { publishEvent } from '../platform/webhookService.ts';
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { AppError } from '../errors.ts';
@@ -881,6 +882,7 @@ export async function clearPdcCheque(
            ) VALUES ($1,$2,$3,$4::date,$5,0,$6)`,
           [input.companyId, receiptId, effectiveTargetDocId, input.clearingDate, row.amount_poisha, input.actorUserId],
         );
+        await publishEvent(client, input.companyId, 'payment.received', receiptId);
         settlementReceiptId = receiptId;
       } else if (row.direction === 'OUTBOUND' && !settlementPaymentId) {
         const paymentId = randomUUID();

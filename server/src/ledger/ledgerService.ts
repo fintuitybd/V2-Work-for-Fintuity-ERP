@@ -1827,6 +1827,21 @@ export async function postJournalWithinTransaction(
     );
   }
 
+  if (input.idempotencyKey) {
+    const conflict = await client.query<{ id: string; journal_number: string | null }>(
+      `SELECT id, journal_number FROM journals
+        WHERE company_id = $1 AND idempotency_key = $2 AND id <> $3
+        LIMIT 1`,
+      [input.companyId, input.idempotencyKey, input.journalId],
+    );
+    if (conflict.rows[0]) {
+      throw new AppError(409, 'IDEMPOTENCY_KEY_REUSED', 'That Idempotency-Key was already used for another journal.', {
+        journalId: conflict.rows[0].id,
+        journalNumber: conflict.rows[0].journal_number,
+      });
+    }
+  }
+
   if (journal.status === 'POSTED' || journal.status === 'REVERSED') {
     if (journal.status === 'POSTED' && input.idempotencyKey && journal.idempotency_key === input.idempotencyKey) {
       if (input.idempotencyRequestHash && journal.idempotency_request_hash) {
@@ -1898,21 +1913,6 @@ export async function postJournalWithinTransaction(
         projectCode: line.projectCode,
       })),
     });
-
-  if (input.idempotencyKey) {
-    const conflict = await client.query<{ id: string; journal_number: string | null }>(
-      `SELECT id, journal_number FROM journals
-        WHERE company_id = $1 AND idempotency_key = $2 AND id <> $3
-        LIMIT 1`,
-      [input.companyId, input.idempotencyKey, input.journalId],
-    );
-    if (conflict.rows[0]) {
-      throw new AppError(409, 'IDEMPOTENCY_KEY_REUSED', 'That Idempotency-Key was already used for another journal.', {
-        journalId: conflict.rows[0].id,
-        journalNumber: conflict.rows[0].journal_number,
-      });
-    }
-  }
 
   const journalNumber = await allocateJournalNumber(client, input.companyId, period.fiscal_year_id, period.code);
 
