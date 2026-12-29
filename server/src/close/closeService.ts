@@ -1,3 +1,4 @@
+import { publishEvent } from '../platform/webhookService.ts';
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
@@ -1238,6 +1239,7 @@ export async function lockPeriodThroughClosePolicy(
       WHERE company_id = $1 AND id = $2`,
     [input.companyId, row.period_id, input.actorUserId],
   );
+  if (period.status === 'OPEN') await publishEvent(client, input.companyId, 'period.closed', row.period_id);
   await writeCloseRunEvent(client, {
     companyId: input.companyId,
     runId: row.id,
@@ -1760,15 +1762,16 @@ export async function closeFiscalYear(
       closingJournalNumber = journal.journalNumber;
     }
 
-    await client.query(
+    const closedPeriods = await client.query<{ id: string }>(
       `UPDATE periods
           SET status = 'CLOSED',
               closed_at = COALESCE(closed_at, now()),
               closed_by = COALESCE(closed_by, $3),
               updated_at = now()
-        WHERE company_id = $1 AND fiscal_year_id = $2 AND status = 'OPEN'`,
+        WHERE company_id = $1 AND fiscal_year_id = $2 AND status = 'OPEN' RETURNING id`,
       [input.companyId, input.fiscalYearId, input.actorUserId],
     );
+    for (const { id } of closedPeriods.rows) await publishEvent(client, input.companyId, 'period.closed', id);
 
     const closedRes = await client.query<{ closed_at: Date }>(
       `UPDATE fiscal_years

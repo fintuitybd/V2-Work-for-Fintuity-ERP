@@ -86,6 +86,27 @@ const environmentSchema = z.object({
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
 
   // Browser/integration origin. Used for same-origin mutation checks and invitation links.
+  WEBHOOK_SIGNING_KEY: z
+    .string()
+    .regex(/^[a-fA-F0-9]{64}$/)
+    .optional(),
+  WEBHOOK_ENDPOINTS: z
+    .string()
+    .default('')
+    .transform((s) =>
+      s
+        .split(',')
+        .map((v) => v.trim())
+        .filter(Boolean),
+    )
+    .pipe(
+      z.array(
+        z.url({ protocol: /^https$/ }).refine((value) => {
+          const url = new URL(value);
+          return !url.username && !url.password && !url.hash && !url.search && url.href === value;
+        }, 'Use canonical HTTPS webhook URLs without credentials, fragments or query strings'),
+      ),
+    ),
   MFA_ENCRYPTION_KEY: z
     .string()
     .regex(/^[a-fA-F0-9]{64}$/)
@@ -203,6 +224,8 @@ export interface AppConfig {
   shutdownTimeoutMs: number;
   serviceName: string;
   serviceVersion: string;
+  webhookSigningKey?: string | undefined;
+  webhookEndpoints: string[];
   mfaEncryptionKey?: string | undefined;
   enterpriseDirectory?: EnterpriseDirectory[];
   appOrigin: string;
@@ -385,6 +408,8 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     serviceName: 'ledgervault-api',
     serviceVersion: '0.1.0',
     enterpriseDirectory: directory,
+    webhookSigningKey: env.WEBHOOK_SIGNING_KEY,
+    webhookEndpoints: env.WEBHOOK_ENDPOINTS,
     mfaEncryptionKey: env.MFA_ENCRYPTION_KEY,
     appOrigin: env.APP_ORIGIN.replace(/\/+$/, ''),
     sessionCookieName: env.SESSION_COOKIE_NAME,

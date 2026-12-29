@@ -1,3 +1,4 @@
+import { publishEvent } from '../platform/webhookService.ts';
 import { assertDimensions, assertApprovalAmount } from '../auth/customRoles.ts';
 import type { RoleScopes } from '../auth/permissions.ts';
 import { randomUUID } from 'node:crypto';
@@ -2603,6 +2604,8 @@ export async function postSalesDocument(
       },
       reason: 'Sales document posted with an atomic journal, tax snapshot and stock movement.',
     });
+    if (row.doc_type === 'SALES_INVOICE')
+      await publishEvent(client, input.companyId, 'invoice.posted', input.documentId);
     return { document: await getSalesDocument(client, input.companyId, input.documentId), replayed: false };
   });
 }

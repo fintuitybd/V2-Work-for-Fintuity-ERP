@@ -1,3 +1,4 @@
+import { publishEvent } from '../platform/webhookService.ts';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
@@ -261,6 +262,7 @@ export async function updatePeriodStatus(
       requestId: input.requestId,
     });
 
+    if (input.status === 'CLOSED') await publishEvent(client, input.companyId, 'period.closed', input.periodId);
     const saved = await client.query<PeriodRow>(
       `SELECT id, company_id, fiscal_year_id, code, label, start_date, end_date, status,
               closed_at, locked_at, reopened_reason

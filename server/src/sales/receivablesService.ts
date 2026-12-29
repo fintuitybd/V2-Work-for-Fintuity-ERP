@@ -1,3 +1,4 @@
+import { publishEvent } from '../platform/webhookService.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
@@ -1077,6 +1078,7 @@ export async function postSalesReceipt(
         ],
       );
     }
+    await publishEvent(client, input.companyId, 'payment.received', receiptId);
     await writeAuditEvent(client, {
       organisationId: input.organisationId,
       companyId: input.companyId,

@@ -1,3 +1,4 @@
+import { publicApiV2 } from './routes/publicApiV2.ts';
 import { randomUUID } from 'node:crypto';
 import Fastify, { LogController } from 'fastify';
 import type { Logger } from 'pino';
@@ -145,6 +146,7 @@ export async function buildApp(options: BuildAppOptions) {
     serviceVersion: config.serviceVersion,
   });
   await app.register(metaRoutes, { prefix: '/api/v1' });
+  await app.register(publicApiV2, { config });
   await app.register(publicRoutes, { prefix: '/api/v1' });
   await app.register(ssoAndMfaRoutes, { config });
   await app.register(authRoutes, {

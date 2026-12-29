@@ -1,3 +1,4 @@
+import { WEBHOOK_QUEUE, deliverWebhook } from '../platform/webhookService.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Logger } from 'pino';
@@ -74,6 +75,11 @@ export function createJobWorker(options: CreateJobWorkerOptions): JobWorker {
 
   const handlers = new Map<string, RegisteredHandler>();
   let started = false;
+
+  handlers.set(WEBHOOK_QUEUE, {
+    handler: (context) => deliverWebhook(context, config),
+    queueOptions: { retryLimit: 5, retryDelay: 10, retryBackoff: true, deadLetter: WEBHOOK_QUEUE + '.dlq' },
+  });
 
   // Register built-in report export handler by default.
   handlers.set(EXPORT_JOB_QUEUE, {

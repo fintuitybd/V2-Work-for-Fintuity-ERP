@@ -1,3 +1,4 @@
+import { publishEvent } from '../platform/webhookService.ts';
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
@@ -21,7 +22,7 @@ export interface LedgerAuditContext {
   scope?: RoleScopes | undefined;
   organisationId: string;
   actorUserId: string;
-  sessionId: string;
+  sessionId: string | null;
   ip: string;
   userAgent: string | null;
   requestId: string;
@@ -1976,6 +1977,7 @@ export async function postJournalWithinTransaction(
     requestId: input.requestId,
   });
 
+  await publishEvent(client, input.companyId, 'journal.posted', input.journalId);
   return {
     journal: await loadJournal(client, input.companyId, input.journalId),
     replayed: false,

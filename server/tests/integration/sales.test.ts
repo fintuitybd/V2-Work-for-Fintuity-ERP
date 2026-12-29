@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/app.ts';
 import { createLogger } from '../../src/logger.ts';
 import { migrateUp } from '../../src/migrations/runner.ts';
@@ -136,7 +136,13 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
   beforeAll(async () => {
     database = await createTestDatabase();
     await migrateUp({ pool: database.pool, nodeEnv: 'test' });
-    const config = testConfig(database.url, { AUTH_RATE_LIMIT_MAX_ATTEMPTS: '10000' });
+    const config = testConfig(database.url, {
+      AUTH_RATE_LIMIT_MAX_ATTEMPTS: '10000',
+      JOB_WORKER_ENABLED: 'true',
+      JOB_POLL_INTERVAL_MS: '500',
+      WEBHOOK_SIGNING_KEY: randomBytes(32).toString('hex'),
+      WEBHOOK_ENDPOINTS: 'https://receiver.example/sales',
+    });
     app = await buildApp({ config, pool: database.pool, logger: createLogger(config) });
     fixture = await createFixture();
   });
@@ -2009,6 +2015,76 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
     expect(matching.json().parties).toEqual([expect.objectContaining({ code: code.toUpperCase(), type: 'BOTH' })]);
     expect(customersOnly.json().parties).toEqual([]);
   });
+
+  it('reports posted invoice amounts as strings and publishes invoice and receipt events', async () => {
+    const base = '/api/v1/companies/' + fixture.companyId;
+    const api = await authed(app, fixture.ownerCookies, 'POST', base + '/integrations/credentials', {
+      kind: 'api_key',
+      scopes: ['sales:read'],
+    });
+    expect(api.statusCode, api.body).toBe(201);
+    const send = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    try {
+      const sub = await authed(app, fixture.ownerCookies, 'POST', base + '/integrations/webhooks', {
+        endpoint: 'https://receiver.example/sales',
+        events: ['invoice.posted', 'payment.received'],
+      });
+      expect(sub.statusCode, sub.body).toBe(201);
+      const invoice = await createInvoiceAndPost(
+        invoiceBody({
+          lines: [
+            {
+              itemId: fixture.serviceItemId,
+              descriptionEn: 'Webhook service',
+              quantity: '1.0000',
+              unit: 'job',
+              unitPrice: '100.00',
+              discount: '0.00',
+              taxCategory: 'STANDARD_15',
+              revenueAccountId: fixture.accounts.revenue!.id,
+              warehouseId: null,
+            },
+          ],
+        }),
+      );
+      const receipt = await authedWithHeaders(
+        fixture.accountantCookies,
+        'POST',
+        base + '/sales/receipts',
+        {
+          receiptDate: '2026-11-20',
+          partyId: fixture.partyId,
+          bankAccountId: fixture.bankAccountId,
+          amount: '10.00',
+          allocations: [{ documentId: invoice.id, amount: '10.00' }],
+        },
+        { 'idempotency-key': randomUUID() },
+      );
+      expect(receipt.statusCode, receipt.body).toBe(201);
+      const list = await app.inject({
+        method: 'GET',
+        url: '/api/v2/companies/' + fixture.companyId + '/invoices?limit=100',
+        headers: { 'x-api-key': api.json().apiKey },
+      });
+      expect(list.statusCode, list.body).toBe(200);
+      expect(list.json().invoices).toContainEqual(
+        expect.objectContaining({ id: invoice.id, grossMinor: invoice.grossPoisha }),
+      );
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2), { timeout: 8000 });
+      expect(send.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'invoice.posted', resourceId: invoice.id }),
+          expect.objectContaining({ type: 'payment.received', resourceId: receipt.json().receipt.id }),
+        ]),
+      );
+      expect(
+        (await authed(app, fixture.ownerCookies, 'POST', base + '/integrations/webhooks/' + sub.json().id + '/revoke'))
+          .statusCode,
+      ).toBe(204);
+    } finally {
+      send.mockRestore();
+    }
+  }, 20000);
 
   it('uses configured tax rates only on and after their effective date in policy and draft totals', async () => {
     const rates = {
