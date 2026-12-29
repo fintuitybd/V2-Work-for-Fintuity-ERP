@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import type { PilotScopeProfile } from '../config.ts';
 import type { Permission, Role } from './permissions.ts';
+import { withTenantContext } from '../db/transaction.ts';
 import { loadAssignedRole } from './customRoles.ts';
 import { customPermissions, effectiveRole, isRole, permissionsForRole } from './permissions.ts';
 import { EXCLUDED_UI_SECTIONS_BY_PROFILE } from './pilotScope.ts';
@@ -212,10 +213,7 @@ export function companyHasPermission(company: CompanyAccess, permission: Permiss
   return company.permissions.includes(permission);
 }
 
-export async function loadOrganisationMembers(
-  database: Queryable,
-  organisationId: string,
-): Promise<CompanyMemberSummary[]> {
+export async function loadOrganisationMembers(database: Pool, organisationId: string): Promise<CompanyMemberSummary[]> {
   const result = await database.query<{
     user_id: string;
     email: string;
@@ -227,12 +225,13 @@ export async function loadOrganisationMembers(
     company_id: string | null;
     legal_name: string | null;
     company_role: string | null;
+    custom_role_id: string | null;
     company_status: string | null;
     explicit_scope: boolean;
   }>(
     `SELECT u.id AS user_id, u.email, u.name, m.role, m.status, m.created_at, u.last_login_at,
             c.id AS company_id, c.legal_name,
-            COALESCE(cm.role_override, m.role) AS company_role,
+            cm.custom_role_id, COALESCE(cm.role_override, m.role) AS company_role,
             cm.status AS company_status,
             EXISTS (SELECT 1 FROM company_memberships scope WHERE scope.membership_id = m.id) AS explicit_scope
        FROM memberships m
@@ -245,6 +244,19 @@ export async function loadOrganisationMembers(
     [organisationId],
   );
 
+  // Role definitions are company-private even when viewing the organisation roster.
+  const custom = new Map<string, { name: string; preset: Role }>();
+  const companies = new Set(
+    result.rows.flatMap((row) => (row.company_id && row.custom_role_id ? [row.company_id] : [])),
+  );
+  for (const companyId of companies) {
+    const summaries = await withTenantContext(database, { companyId, organisationId }, (client) =>
+      client.query<{ id: string; name: string; preset: Role }>('SELECT id,name,preset FROM roles WHERE company_id=$1', [
+        companyId,
+      ]),
+    );
+    for (const role of summaries.rows) custom.set(role.id, role);
+  }
   const byUser = new Map<string, CompanyMemberSummary>();
   for (const row of result.rows) {
     if (!isRole(row.role)) continue;
@@ -264,10 +276,12 @@ export async function loadOrganisationMembers(
       byUser.set(row.user_id, member);
     }
     if (row.company_id && row.legal_name && isRole(row.company_role) && row.company_status) {
+      const assigned = row.custom_role_id ? custom.get(row.custom_role_id) : undefined;
       member.companyScope.push({
         companyId: row.company_id,
         legalName: row.legal_name,
-        role: row.company_role,
+        role: assigned?.preset ?? row.company_role,
+        ...(assigned ? { customRoleName: assigned.name } : {}),
         status: row.company_status,
       });
     }

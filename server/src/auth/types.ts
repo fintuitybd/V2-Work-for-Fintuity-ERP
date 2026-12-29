@@ -63,7 +63,7 @@ export interface CompanyMemberSummary {
   name: string;
   role: Role;
   status: string;
-  companyScope: Array<{ companyId: string; legalName: string; role: Role; status: string }>;
+  companyScope: Array<{ companyId: string; legalName: string; customRoleName?: string; role: Role; status: string }>;
   explicitScope: boolean;
   createdAt: string;
   lastLoginAt: string | null;

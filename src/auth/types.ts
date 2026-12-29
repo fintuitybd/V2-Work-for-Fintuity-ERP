@@ -92,7 +92,7 @@ export interface TeamMember {
   name: string;
   role: ServerRole;
   status: string;
-  companyScope: Array<{ companyId: string; legalName: string; role: ServerRole; status: string }>;
+  companyScope: Array<{ companyId: string; legalName: string; customRoleName?: string; role: ServerRole; status: string }>;
   explicitScope: boolean;
   createdAt: string;
   lastLoginAt: string | null;

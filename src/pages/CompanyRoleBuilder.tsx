@@ -30,10 +30,12 @@ interface Catalog {
 export function CompanyRoleBuilder({
   company,
   members,
+  onAssigned,
   locale,
 }: {
   company: AuthCompany;
   members: TeamMember[];
+  onAssigned: () => Promise<void>;
   locale: Locale;
 }) {
   const L = (en: string, bn: string) => localized(locale, en, bn);
@@ -129,6 +131,7 @@ export function CompanyRoleBuilder({
         ...catalog,
         assignments: [...catalog.assignments.filter((a) => a.userId !== userId), { userId, roleId }],
       });
+      await onAssigned();
       setNotice(
         L(
           'Access updated. The member must sign in again.',

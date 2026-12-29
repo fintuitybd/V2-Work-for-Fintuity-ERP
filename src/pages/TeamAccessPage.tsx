@@ -298,7 +298,7 @@ export default function TeamAccessPage({ initialMembers }: { initialMembers?: Te
         </div>
       ) : null}
 
-      {auth.activeCompany?.permissions.includes('MANAGE_USERS_AND_ORG') && <CompanyRoleBuilder key={auth.activeCompany.id} company={auth.activeCompany} members={members} locale={locale}/>}
+      {auth.activeCompany?.permissions.includes('MANAGE_USERS_AND_ORG') && <CompanyRoleBuilder onAssigned={load} key={auth.activeCompany.id} company={auth.activeCompany} members={members} locale={locale}/>}
       <section className="ql-card p-5 sm:p-6">
         <h2 className="text-[16px] font-semibold text-ql-ink">{L('Invite teammate', 'সহকর্মী আমন্ত্রণ')}</h2>
         <form onSubmit={invite} className="mt-4 grid gap-4 lg:grid-cols-[1.2fr_0.8fr_1.6fr_auto] lg:items-end">
@@ -491,7 +491,7 @@ export default function TeamAccessPage({ initialMembers }: { initialMembers?: Te
                                   >
                                     <span className="font-medium">{company.legalName}</span>
                                     <span className={`ql-badge ${ROLE_TONE[company.role]}`}>
-                                      {L(ROLE_LABELS[company.role].label_en, ROLE_LABELS[company.role].label_bn)}
+                                      {company.customRoleName ?? L(ROLE_LABELS[company.role].label_en, ROLE_LABELS[company.role].label_bn)}
                                     </span>
                                     {!isSelf ? (
                                       <button

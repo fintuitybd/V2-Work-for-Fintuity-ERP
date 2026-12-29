@@ -74,6 +74,15 @@ describe.skipIf(!testDatabaseUrl())('company custom roles and dimensions', () =>
     expect(response.permissions).not.toContain('EXPORT_DATA');
     expect((await request(user, 'GET', '/roles')).statusCode).toBe(403);
     expect((await request(owner, 'GET', '/roles')).json().assignments).toContainEqual({ userId: user.id, roleId: id });
+    const team = await authed(app, owner.cookies, 'GET', '/api/v1/organisations/' + f.organisationId + '/members');
+    expect(team.json().members.find((m: { userId: string }) => m.userId === user.id).companyScope).toContainEqual(
+      expect.objectContaining({ companyId: alpha.id, role: 'ACCOUNTANT', customRoleName: 'Limited accountant' }),
+    );
+    const bundle = await request(owner, 'GET', '/tenant-exit/export');
+    expect(bundle.json().data.grants.find((grant: { userId: string }) => grant.userId === user.id)).toMatchObject({
+      effectiveRole: 'Limited accountant',
+      customRole: { id, preset: 'ACCOUNTANT' },
+    });
     await assign(user, null);
     expect((await request(user, 'GET', '/journals')).statusCode).toBe(403);
   });
@@ -136,19 +145,42 @@ describe.skipIf(!testDatabaseUrl())('company custom roles and dimensions', () =>
       bankAccountNumber: '123456789',
       includeSensitivePii: true,
     };
-    const send = () => app.inject({
-      method: 'POST',
-      url: '/api/v1/companies/' + alpha.id + '/payroll/employees',
-      headers: { ...authHeaders(user.cookies), 'idempotency-key': 'custom-role-redaction' },
-      payload: body,
-    });
+    const send = () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/companies/' + alpha.id + '/payroll/employees',
+        headers: { ...authHeaders(user.cookies), 'idempotency-key': 'custom-role-redaction' },
+        payload: body,
+      });
     const response = await send();
     expect(response.statusCode, response.body).toBe(201);
     expect(response.json().employee.piiRedacted).toBe(true);
     expect((await send()).json().employee).toEqual(response.json().employee);
+    const draft = await request(user, 'POST', '/payroll/runs', {
+      periodId: alpha.periods.feb.id,
+      batchDate: '2026-02-28',
+      includeFestivalBonus: true,
+      festivalBonusRateBps: 10000,
+      adjustments: [{ employeeId: response.json().employee.id, festivalBonusPoisha: '0' }],
+    });
+    expect(draft.statusCode).toBe(403);
     const path = '/payroll/employees/' + response.json().employee.id;
     expect((await request(user, 'GET', path)).json().employee).not.toHaveProperty('bankAccountNumber');
     expect((await request(owner, 'GET', path)).json().employee.bankAccountNumber).toBe('123456789');
+    await assign(user, null);
+  });
+  it('uses effective grants and denials for tax policy activation during COA preload', async () => {
+    const user = f.users.controller;
+    for (const granted of [false, true]) {
+      const role = await create('Settings ' + granted, {
+        preset: granted ? 'ACCOUNTANT' : 'CONTROLLER',
+        overrides: [{ permission: 'MANAGE_COMPANY_SETTINGS', granted }],
+      });
+      await assign(user, role);
+      const preload = await request(user, 'POST', '/accounts/preload', { autoActivateTaxPolicy: true });
+      expect(preload.statusCode, preload.body).toBe(200);
+      expect(preload.json().taxActivated).toMatchObject({ salesActivated: granted, purchaseActivated: granted });
+    }
     await assign(user, null);
   });
   const draft = (branchId: string | null, first: string | null, second: string | null, amount = '10.00') => ({

@@ -10,6 +10,7 @@ type Props = Pick<
   | 'batchDate'
   | 'canApprovePayroll'
   | 'canManagePayroll'
+  | 'isPiiRedacted'
   | 'canPostPayroll'
   | 'composerTotals'
   | 'fmtMoney'
@@ -34,6 +35,7 @@ export function PayrollRunControls({
   batchDate,
   canApprovePayroll,
   canManagePayroll,
+  isPiiRedacted,
   canPostPayroll,
   composerTotals,
   fmtMoney,
@@ -141,7 +143,7 @@ export function PayrollRunControls({
             )}
 
             {/* Maker-Checker Workflow Buttons */}
-            {canManagePayroll && (
+            {canManagePayroll && !isPiiRedacted && (
               <button
                 type="button"
                 disabled={submitting || selectedRun?.status === 'POSTED' || selectedRun?.status === 'DISBURSED'}

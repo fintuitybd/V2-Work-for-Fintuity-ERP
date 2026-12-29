@@ -165,7 +165,6 @@ export const coaAndTaxAutomationRoutes: FastifyPluginAsync = async (app) => {
         companyId: params.companyId,
         organisationId: auth.company!.organisationId,
         actorUserId: auth.user.id,
-        actorRole: auth.role ?? null,
         actorName: auth.user.name,
         sessionId: auth.session.id,
         ip: request.ip,

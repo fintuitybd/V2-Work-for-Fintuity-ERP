@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { writeAuditEvent } from '../auth/audit.ts';
+import { readRoles } from '../auth/customRoles.ts';
 import { effectiveRole, type Role } from '../auth/permissions.ts';
 import { withReadOnlySnapshot } from '../db/transaction.ts';
 import { AppError } from '../errors.ts';
@@ -138,7 +139,7 @@ export async function generateScopedTenantExitBundle(
     const grantRows = await queryRows(
       client,
       `SELECT cm.id AS grant_id, m.user_id, u.email, u.name, m.role AS org_role,
-              cm.role_override, cm.status, cm.granted_by, cm.revoked_at, cm.created_at
+              cm.role_override,cm.custom_role_id, cm.status, cm.granted_by, cm.revoked_at, cm.created_at
          FROM company_memberships cm
          JOIN memberships m ON m.id = cm.membership_id
          JOIN users u ON u.id = m.user_id
@@ -442,19 +443,25 @@ export async function generateScopedTenantExitBundle(
     const hashChain = await verifyCompanyJournalHashChain(client, companyId);
     const issuedEvidence = await listIssuedReportVersions(client, companyId, { limit: 200 });
 
-    const grants = grantRows.map((row) => ({
-      grantId: row.grant_id,
-      userId: row.user_id,
-      email: row.email,
-      name: row.name,
-      orgRole: row.org_role,
-      roleOverride: row.role_override,
-      effectiveRole: effectiveRole(row.org_role as Role, (row.role_override as Role | null) ?? null),
-      status: row.status,
-      grantedBy: row.granted_by,
-      revokedAt: row.revoked_at,
-      createdAt: row.created_at,
-    }));
+    const roles = new Map((await readRoles(client, companyId)).map((role) => [role.id, role]));
+    const grants = grantRows.map((row) => {
+      const customRole = roles.get(String(row.custom_role_id));
+      return {
+        grantId: row.grant_id,
+        userId: row.user_id,
+        email: row.email,
+        name: row.name,
+        orgRole: row.org_role,
+        roleOverride: row.role_override,
+        ...(customRole ? { customRole } : {}),
+        effectiveRole:
+          customRole?.name ?? effectiveRole(row.org_role as Role, (row.role_override as Role | null) ?? null),
+        status: row.status,
+        grantedBy: row.granted_by,
+        revokedAt: row.revoked_at,
+        createdAt: row.created_at,
+      };
+    });
 
     let totalDebit = 0n;
     let totalCredit = 0n;

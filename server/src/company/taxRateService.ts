@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
-import { effectiveRole, hasPermission, isRole, type Role } from '../auth/permissions.ts';
+import { resolveCompanyAccess } from '../auth/access.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { SALES_TAX_PACK } from '../sales/taxPack.generated.ts';
 import { PURCHASE_TAX_PACK } from '../purchases/taxPack.generated.ts';
@@ -303,7 +303,6 @@ export async function activateTaxPoliciesWithinTransaction(
     companyId: string;
     organisationId: string;
     actorUserId: string;
-    actorRole?: Role | null;
     actorName?: string | null;
     approvePolicy?: boolean;
     sessionId?: string;
@@ -358,33 +357,13 @@ export async function activateTaxPoliciesWithinTransaction(
     );
   }
 
-  const actorRes = await client.query<{
-    id: string;
-    name: string;
-    email: string;
-    membership_role: string | null;
-    role_override: string | null;
-  }>(
-    `SELECT u.id, u.name, u.email, m.role AS membership_role, cm.role_override
-       FROM users u
-       LEFT JOIN memberships m
-         ON m.organisation_id = $2 AND m.user_id = u.id AND m.status = 'ACTIVE'
-       LEFT JOIN company_memberships cm
-         ON cm.company_id = $1 AND cm.membership_id = m.id AND cm.status = 'ACTIVE'
-      WHERE u.id = $3
-      LIMIT 1`,
-    [input.companyId, input.organisationId, input.actorUserId],
+  const access = await resolveCompanyAccess(client, input.actorUserId, input.companyId);
+  const actorRes = await client.query<{ id: string; name: string; email: string }>(
+    'SELECT id,name,email FROM users WHERE id=$1',
+    [input.actorUserId],
   );
   const actorRow = actorRes.rows[0];
-  const resolvedRole: Role | null =
-    input.actorRole && isRole(input.actorRole)
-      ? input.actorRole
-      : actorRow?.membership_role && isRole(actorRow.membership_role)
-        ? effectiveRole(
-            actorRow.membership_role,
-            actorRow.role_override && isRole(actorRow.role_override) ? actorRow.role_override : null,
-          )
-        : null;
+  const resolvedRole = access?.role;
   const realActorId = actorRow?.id ?? null;
   const realActorName = (input.actorName ?? actorRow?.name ?? '').trim();
   const realActorEmail = (actorRow?.email ?? '').trim();
@@ -392,7 +371,8 @@ export async function activateTaxPoliciesWithinTransaction(
     input.approvePolicy !== false &&
     Boolean(realActorId) &&
     realActorName.length >= 3 &&
-    Boolean(resolvedRole && hasPermission(resolvedRole, 'MANAGE_COMPANY_SETTINGS'));
+    access?.organisationId === input.organisationId &&
+    access.permissions.includes('MANAGE_COMPANY_SETTINGS');
 
   const todayDhaka = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
   const nowIso = new Date().toISOString();

@@ -269,12 +269,16 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     async (request, reply) => {
       requireVerifiedEmail(request);
       const { companyId } = parseInput(companyParams, request.params);
+      // Per-employee adjustments can expose pay through differences in aggregate totals.
+      if (!getAuth(request).permissions.includes('VIEW_PAYROLL_PII')) {
+        throw new AppError(403, 'FORBIDDEN', 'Calculating payroll requires access to individual pay.');
+      }
       const body = parseInput(computePayrollSchema, request.body);
       const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
       const { audit } = context(request);
 
       const run = await computeOrSavePayrollDraft(app.db, {
-        includeSensitivePii: getAuth(request).permissions.includes('VIEW_PAYROLL_PII'),
+        includeSensitivePii: true,
         companyId,
         userId: audit.userId,
         periodId: body.periodId,

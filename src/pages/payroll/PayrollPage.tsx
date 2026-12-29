@@ -76,7 +76,7 @@ function PayrollWorkstation() {
               </button>
             </div>
 
-            {canManagePayroll && activeTab === 'RUNS' ? (
+            {canManagePayroll && !isPiiRedacted && activeTab === 'RUNS' ? (
               <Link className="ql-btn ql-btn-primary ql-btn-sm" to="/app/payroll/new">
                 {L('New payroll run', 'নতুন পে-রোল রান')}
               </Link>

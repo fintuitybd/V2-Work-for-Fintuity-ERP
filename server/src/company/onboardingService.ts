@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
-import { effectiveRole, hasPermission, isRole, type Role } from '../auth/permissions.ts';
+import { resolveCompanyAccess } from '../auth/access.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { ONBOARDING_STEPS } from './constants.ts';
 import { getCompanyProfile, isCompanyProfileComplete, type CompanyProfileDto } from './companyService.ts';
@@ -273,35 +273,17 @@ export async function completeOnboarding(
           ? out2120.id
           : null;
 
-    const actorRes = await client.query<{
-      id: string;
-      name: string;
-      email: string;
-      membership_role: string | null;
-      role_override: string | null;
-    }>(
-      `SELECT u.id, u.name, u.email, m.role AS membership_role, cm.role_override
-         FROM users u
-         LEFT JOIN memberships m
-           ON m.organisation_id = $2 AND m.user_id = u.id AND m.status = 'ACTIVE'
-         LEFT JOIN company_memberships cm
-           ON cm.company_id = $1 AND cm.membership_id = m.id AND cm.status = 'ACTIVE'
-        WHERE u.id = $3
-        LIMIT 1`,
-      [input.companyId, input.organisationId, input.actorUserId],
+    const access = await resolveCompanyAccess(client, input.actorUserId, input.companyId);
+    const actorRes = await client.query<{ id: string; name: string; email: string }>(
+      'SELECT id,name,email FROM users WHERE id=$1',
+      [input.actorUserId],
     );
     const actor = actorRes.rows[0];
-    const actorRole: Role | null =
-      actor?.membership_role && isRole(actor.membership_role)
-        ? effectiveRole(
-            actor.membership_role,
-            actor.role_override && isRole(actor.role_override) ? actor.role_override : null,
-          )
-        : null;
+    const actorRole = access?.role;
     const hasRealApprover =
-      Boolean(actor?.id) &&
-      Boolean(actor?.name?.trim()) &&
-      Boolean(actorRole && hasPermission(actorRole, 'MANAGE_COMPANY_SETTINGS'));
+      Boolean(actor?.id && actor.name?.trim()) &&
+      access?.organisationId === input.organisationId &&
+      access.permissions.includes('MANAGE_COMPANY_SETTINGS');
 
     const existingPolicies = await client.query<{ key: string }>(
       `SELECT key FROM company_settings WHERE company_id = $1 AND key IN ('sales_tax_policy', 'purchase_tax_policy')`,

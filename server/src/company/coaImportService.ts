@@ -1,7 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
-import { effectiveRole, hasPermission, isRole, type Role } from '../auth/permissions.ts';
 import { withTransaction } from '../db/transaction.ts';
 import {
   ACCOUNT_SUB_CATEGORIES,
@@ -98,45 +97,6 @@ async function assertNoCycle(
   if (result.rowCount && result.rowCount > 0) {
     throw new AppError(400, 'ACCOUNT_PARENT_CYCLE', 'That parent would create a hierarchy cycle.');
   }
-}
-
-async function resolveActorRoleAndCanManageSettings(
-  database: Queryable,
-  companyId: string,
-  organisationId: string,
-  actorUserId: string,
-  providedRole?: Role | null,
-): Promise<{ role: Role | null; canManageSettings: boolean }> {
-  if (providedRole && isRole(providedRole)) {
-    return {
-      role: providedRole,
-      canManageSettings: hasPermission(providedRole, 'MANAGE_COMPANY_SETTINGS'),
-    };
-  }
-  const res = await database.query<{
-    membership_role: string | null;
-    role_override: string | null;
-  }>(
-    `SELECT m.role AS membership_role, cm.role_override
-       FROM memberships m
-       LEFT JOIN company_memberships cm
-         ON cm.company_id = $1 AND cm.membership_id = m.id AND cm.status = 'ACTIVE'
-      WHERE m.organisation_id = $2 AND m.user_id = $3 AND m.status = 'ACTIVE'
-      LIMIT 1`,
-    [companyId, organisationId, actorUserId],
-  );
-  const row = res.rows[0];
-  if (!row?.membership_role || !isRole(row.membership_role)) {
-    return { role: null, canManageSettings: false };
-  }
-  const role = effectiveRole(
-    row.membership_role,
-    row.role_override && isRole(row.role_override) ? row.role_override : null,
-  );
-  return {
-    role,
-    canManageSettings: hasPermission(role, 'MANAGE_COMPANY_SETTINGS'),
-  };
 }
 
 export type SmartImportMode = 'SKIP_EXISTING' | 'UPSERT' | 'FAIL_ON_DUPLICATE';
@@ -363,7 +323,6 @@ export async function preloadCoaForCompany(
     companyId: string;
     organisationId: string;
     actorUserId: string;
-    actorRole?: Role | null;
     actorName?: string | null;
     sessionId: string;
     ip: string;
@@ -381,22 +340,12 @@ export async function preloadCoaForCompany(
       preset,
     });
 
-    const { role: resolvedRole, canManageSettings } = await resolveActorRoleAndCanManageSettings(
-      client,
-      input.companyId,
-      input.organisationId,
-      input.actorUserId,
-      input.actorRole,
-    );
-    const shouldApproveTaxPolicy = input.autoActivateTaxPolicy !== false && canManageSettings;
-
     const taxActivated = await activateTaxPoliciesWithinTransaction(client, {
       companyId: input.companyId,
       organisationId: input.organisationId,
       actorUserId: input.actorUserId,
-      actorRole: resolvedRole,
       ...(input.actorName !== undefined ? { actorName: input.actorName } : {}),
-      approvePolicy: shouldApproveTaxPolicy,
+      approvePolicy: input.autoActivateTaxPolicy !== false,
       sessionId: input.sessionId,
       ip: input.ip,
       userAgent: input.userAgent,
