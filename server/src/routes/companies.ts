@@ -12,7 +12,7 @@ export const companyRoutes: FastifyPluginAsync = async (app) => {
     return { companies: await listAccessibleCompanies(app.db, auth.user.id) };
   });
 
-  app.get('/companies/:companyId', { config: { auth: { mode: 'company' } } }, async (request) => {
+  app.get('/companies/:companyId', { config: { auth: { mode: 'company', scope: 'reference' } } }, async (request) => {
     parseInput(companyParamsSchema, request.params);
     const auth = getAuth(request);
     if (!auth.company) {

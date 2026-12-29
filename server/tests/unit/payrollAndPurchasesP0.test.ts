@@ -1481,6 +1481,7 @@ describe('P0 Payroll s.86 Salary TDS & Controls', () => {
     // Verify computeOrSavePayrollDraft call site passes (basic+hra+medical+conveyance, ot+bonus)
     const harness = createPayrollDbHarness();
     const run = await computeOrSavePayrollDraft(harness.pool, {
+      includeSensitivePii: true,
       companyId: harness.companyId,
       userId: harness.makerUserId,
       periodId: harness.periodId,
@@ -1540,6 +1541,8 @@ describe('P0 Payroll s.86 Salary TDS & Controls', () => {
       batchDate: '2026-10-31',
     });
 
+    expect(run.lines?.[0]).toMatchObject({ piiRedacted: true });
+    expect(run.lines?.[0]).not.toHaveProperty('bankAccountNumber');
     // Maker cannot self-approve
     await expect(
       approvePayrollRun(harness.pool, {

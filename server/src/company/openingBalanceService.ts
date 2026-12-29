@@ -1,3 +1,5 @@
+import { assertApprovalAmount } from '../auth/customRoles.ts';
+import type { RoleScopes } from '../auth/permissions.ts';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
@@ -835,6 +837,7 @@ async function validateBatchForPosting(
 export async function approveOpeningBalanceBatch(
   pool: Pool,
   input: {
+    scope?: RoleScopes | undefined;
     organisationId: string;
     companyId: string;
     batchId: string;
@@ -852,6 +855,7 @@ export async function approveOpeningBalanceBatch(
     );
     const batch = existing.rows[0];
     if (!batch) throw new AppError(404, 'OPENING_BATCH_NOT_FOUND', 'Opening-balance batch not found.');
+    assertApprovalAmount(input.scope, BigInt(batch.total_debit_poisha));
     if (batch.status === 'APPROVED') {
       throw new AppError(409, 'OPENING_BATCH_ALREADY_APPROVED', 'This opening-balance batch is already approved.');
     }

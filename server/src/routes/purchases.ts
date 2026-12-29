@@ -392,7 +392,7 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/purchases/documents/:documentId/approve',
-    { config: { auth: { mode: 'company', permission: 'APPROVE_HIGH_VALUE' } } },
+    { config: { auth: { mode: 'company', scope: 'documentApproval', permission: 'APPROVE_HIGH_VALUE' } } },
     async (request) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
@@ -400,6 +400,7 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
       const body = parseInput(approveSchema, request.body ?? {});
       return {
         document: await approvePurchaseDocument(app.db, {
+          scope: ctx.auth.company?.customRole,
           ...ctx.audit,
           companyId: params.companyId,
           documentId: params.documentId,
@@ -585,7 +586,7 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/purchases/payment-approvals/:requestId/approve',
-    { config: { auth: { mode: 'company', permission: 'APPROVE_HIGH_VALUE' } } },
+    { config: { auth: { mode: 'company', scope: 'amountApproval', permission: 'APPROVE_HIGH_VALUE' } } },
     async (request) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
@@ -593,6 +594,7 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
       const body = parseInput(approvalDecisionSchema, request.body ?? {});
       return {
         payment: await approvePurchasePayment(app.db, {
+          scope: ctx.auth.company?.customRole,
           ...ctx.audit,
           companyId: params.companyId,
           approvalRequestId: params.requestId,

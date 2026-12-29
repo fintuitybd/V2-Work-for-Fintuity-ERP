@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { assertIdempotentPayloadMatch } from '../idempotency.ts';
+import { assertDimensions, assertApprovalAmount } from '../auth/customRoles.ts';
+import { hasDimensions, type RoleScopes } from '../auth/permissions.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
@@ -16,6 +18,7 @@ const MAX_POSTING_POISHA = 9_000_000_000_000_000_000n;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface LedgerAuditContext {
+  scope?: RoleScopes | undefined;
   organisationId: string;
   actorUserId: string;
   sessionId: string;
@@ -1476,11 +1479,33 @@ export async function createSystemJournalDraftWithinTransaction(
   return journalId;
 }
 
+// Called after the journal header lock. Draft edits take that same lock before replacing lines.
+async function checkLockedJournal(
+  client: PoolClient,
+  input: { scope?: RoleScopes | undefined; companyId: string; journalId: string },
+  branchId: string | null,
+  approving = false,
+) {
+  const scope = input.scope;
+  if (!hasDimensions(scope) && !(approving && scope?.maxApprovalAmountMinor != null)) return;
+  const { rows } = await client.query<{ costCenterId: string | null; debit: string }>(
+    'SELECT cost_center_id AS "costCenterId",debit_poisha::text AS debit FROM journal_lines WHERE company_id=$1 AND journal_id=$2',
+    [input.companyId, input.journalId],
+  );
+  assertDimensions(scope, branchId, rows);
+  if (approving)
+    assertApprovalAmount(
+      scope,
+      rows.reduce((sum, line) => sum + BigInt(line.debit), 0n),
+    );
+}
+
 export async function createJournalDraft(
   pool: Pool,
   input: JournalInput & LedgerAuditContext & { companyId: string },
 ): Promise<JournalDetailDto> {
   const validated = validateJournalInput(input);
+  assertDimensions(input.scope, validated.branchId, validated.lines);
   return withTransaction(pool, async (client) => {
     const period = await resolveConfiguredPeriod(client, input.companyId, validated.date);
     await assertAccountsBelong(client, input.companyId, validated.lines);
@@ -1537,6 +1562,7 @@ export async function updateJournalDraft(
   input: JournalInput & LedgerAuditContext & { companyId: string; journalId: string },
 ): Promise<JournalDetailDto> {
   const validated = validateJournalInput(input);
+  assertDimensions(input.scope, validated.branchId, validated.lines);
   return withTransaction(pool, async (client) => {
     const existing = await client.query<{
       status: string;
@@ -1556,6 +1582,7 @@ export async function updateJournalDraft(
     );
     const before = existing.rows[0];
     if (!before) throw new AppError(404, 'JOURNAL_NOT_FOUND', 'Journal not found.');
+    await checkLockedJournal(client, input, before.branch_id);
     if (before.source_module !== 'MANUAL_JOURNAL') {
       throw new AppError(409, 'JOURNAL_NOT_EDITABLE', 'Only manual journal drafts can be edited through this route.');
     }
@@ -1628,11 +1655,12 @@ export async function submitJournal(
   return withTransaction(pool, async (client) => {
     const existing = await client.query<{
       status: string;
+      branch_id: string | null;
       source_module: string;
       period_id: string;
       posting_date: Date;
     }>(
-      `SELECT status, source_module, period_id, posting_date
+      `SELECT status, branch_id, source_module, period_id, posting_date
          FROM journals
         WHERE company_id = $1 AND id = $2
         FOR UPDATE`,
@@ -1640,6 +1668,7 @@ export async function submitJournal(
     );
     const journal = existing.rows[0];
     if (!journal) throw new AppError(404, 'JOURNAL_NOT_FOUND', 'Journal not found.');
+    await checkLockedJournal(client, input, journal.branch_id);
     if (journal.source_module !== 'MANUAL_JOURNAL') {
       throw new AppError(409, 'JOURNAL_NOT_SUBMITTABLE', 'Only manual journals use the manual submit workflow.');
     }
@@ -1684,13 +1713,14 @@ export async function approveJournal(
   return withTransaction(pool, async (client) => {
     const existing = await client.query<{
       status: string;
+      branch_id: string | null;
       source_module: string;
       period_id: string;
       posting_date: Date;
       created_by: string;
       submitted_by: string | null;
     }>(
-      `SELECT status, source_module, period_id, posting_date, created_by, submitted_by
+      `SELECT status, branch_id, source_module, period_id, posting_date, created_by, submitted_by
          FROM journals
         WHERE company_id = $1 AND id = $2
         FOR UPDATE`,
@@ -1698,6 +1728,7 @@ export async function approveJournal(
     );
     const journal = existing.rows[0];
     if (!journal) throw new AppError(404, 'JOURNAL_NOT_FOUND', 'Journal not found.');
+    await checkLockedJournal(client, input, journal.branch_id, true);
     if (journal.source_module !== 'MANUAL_JOURNAL') {
       throw new AppError(409, 'JOURNAL_NOT_APPROVABLE', 'Only manual journals use the manual approval workflow.');
     }
@@ -1784,6 +1815,7 @@ export async function postJournalWithinTransaction(
   );
   const journal = existing.rows[0];
   if (!journal) throw new AppError(404, 'JOURNAL_NOT_FOUND', 'Journal not found.');
+  await checkLockedJournal(client, input, journal.branch_id);
 
   if (input.restrictToManualJournal === true && journal.source_module !== 'MANUAL_JOURNAL') {
     throw new AppError(
@@ -2268,6 +2300,7 @@ export async function reverseJournal(
 }
 
 export interface JournalListFilters {
+  scope?: RoleScopes | undefined;
   from?: string;
   to?: string;
   status?: (typeof JOURNAL_STATUSES)[number];
@@ -2312,6 +2345,23 @@ export async function listJournals(
   if (filters.sourceModule) {
     values.push(filters.sourceModule);
     where.push(`j.source_module = $${values.length}`);
+  }
+  const branches = filters.scope?.allowedBranchIds;
+  if (branches) {
+    if (
+      filters.branchScope === 'UNASSIGNED' ||
+      (filters.branchId && !branches.includes(filters.branchId.toLowerCase()))
+    ) {
+      throw new AppError(403, 'BRANCH_FORBIDDEN', 'This branch is outside your assigned scope.');
+    }
+    values.push(branches);
+    where.push(`j.branch_id = ANY($${values.length}::uuid[])`);
+  }
+  if (filters.scope?.allowedCostCenterIds) {
+    values.push(filters.scope.allowedCostCenterIds);
+    where.push(`EXISTS (SELECT 1 FROM journal_lines l WHERE l.company_id=j.company_id AND l.journal_id=j.id)
+      AND NOT EXISTS (SELECT 1 FROM journal_lines l WHERE l.company_id=j.company_id AND l.journal_id=j.id
+        AND (l.cost_center_id IS NULL OR NOT (l.cost_center_id = ANY($${values.length}::uuid[]))))`);
   }
   if (filters.branchScope === 'UNASSIGNED') {
     where.push('j.branch_id IS NULL');

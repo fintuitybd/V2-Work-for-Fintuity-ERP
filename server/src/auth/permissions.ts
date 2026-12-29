@@ -104,3 +104,35 @@ export function canAssignRole(actorRole: Role, targetRole: Role): boolean {
   if (targetRole === 'OWNER') return actorRole === 'OWNER';
   return actorRole === 'OWNER' || actorRole === 'ADMIN';
 }
+
+export const CUSTOM_PRESETS = ['CONTROLLER', 'ACCOUNTANT', 'PAYROLL_OPERATOR', 'OPERATOR', 'AUDITOR'] as const;
+export type CustomPreset = (typeof CUSTOM_PRESETS)[number];
+export interface RoleOverride {
+  permission: Permission;
+  granted: boolean;
+}
+export interface RoleScopes {
+  allowedBranchIds: string[] | null;
+  allowedCostCenterIds: string[] | null;
+  maxApprovalAmountMinor: string | null;
+}
+export interface CustomRole extends RoleScopes {
+  id: string;
+  name: string;
+  preset: CustomPreset;
+  overrides: RoleOverride[];
+}
+
+export function customPermissions(preset: CustomPreset, overrides: readonly RoleOverride[]): Permission[] {
+  const result = new Set(permissionsForRole(preset));
+  for (const { permission, granted } of overrides) {
+    if (granted) result.add(permission);
+    else result.delete(permission);
+  }
+  result.delete('MANAGE_USERS_AND_ORG');
+  return [...result];
+}
+
+export function hasDimensions(scope?: RoleScopes): boolean {
+  return Boolean(scope?.allowedBranchIds || scope?.allowedCostCenterIds);
+}

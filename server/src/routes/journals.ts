@@ -2,6 +2,8 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
+import { assertDimensions } from '../auth/customRoles.ts';
+import { withReadOnlySnapshot } from '../db/transaction.ts';
 import { getAuth } from '../auth/context.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import { readIdempotencyKey } from '../idempotency.ts';
@@ -112,6 +114,7 @@ function context(request: Parameters<typeof getAuth>[0]) {
   return {
     auth,
     audit: {
+      scope: auth.company.customRole,
       organisationId: auth.company.organisationId,
       companyId: auth.company.id,
       actorUserId: auth.user.id,
@@ -126,11 +129,12 @@ function context(request: Parameters<typeof getAuth>[0]) {
 export const journalRoutes: FastifyPluginAsync = async (app) => {
   app.get(
     '/companies/:companyId/journals',
-    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    { config: { auth: { mode: 'company', scope: 'journal', permission: 'VIEW_REPORTS' } } },
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(listQuerySchema, request.query);
       return listJournals(app.db, companyId, {
+        scope: getAuth(request).company?.customRole,
         ...(query.from ? { from: query.from } : {}),
         ...(query.to ? { to: query.to } : {}),
         ...(query.status ? { status: query.status } : {}),
@@ -146,16 +150,21 @@ export const journalRoutes: FastifyPluginAsync = async (app) => {
 
   app.get(
     '/companies/:companyId/journals/:journalId',
-    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    { config: { auth: { mode: 'company', scope: 'journal', permission: 'VIEW_REPORTS' } } },
     async (request) => {
       const params = parseInput(journalParams, request.params);
-      return { journal: await loadJournal(app.db, params.companyId, params.journalId) };
+      const scope = getAuth(request).company?.customRole;
+      const journal = await withReadOnlySnapshot(app.db, (client) =>
+        loadJournal(client, params.companyId, params.journalId),
+      );
+      assertDimensions(scope, journal.branchId, journal.lines);
+      return { journal };
     },
   );
 
   app.post(
     '/companies/:companyId/journals',
-    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    { config: { auth: { mode: 'company', scope: 'journal', permission: 'POST_TO_GL' } } },
     async (request, reply) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
@@ -173,7 +182,7 @@ export const journalRoutes: FastifyPluginAsync = async (app) => {
 
   app.patch(
     '/companies/:companyId/journals/:journalId',
-    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    { config: { auth: { mode: 'company', scope: 'journal', permission: 'POST_TO_GL' } } },
     async (request) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
@@ -191,7 +200,7 @@ export const journalRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/journals/:journalId/submit',
-    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    { config: { auth: { mode: 'company', scope: 'journal', permission: 'POST_TO_GL' } } },
     async (request) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
@@ -202,7 +211,7 @@ export const journalRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/journals/:journalId/approve',
-    { config: { auth: { mode: 'company', permission: 'APPROVE_HIGH_VALUE' } } },
+    { config: { auth: { mode: 'company', scope: 'journal', permission: 'APPROVE_HIGH_VALUE' } } },
     async (request) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
@@ -213,7 +222,7 @@ export const journalRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/journals/:journalId/post',
-    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    { config: { auth: { mode: 'company', scope: 'journal', permission: 'POST_TO_GL' } } },
     async (request) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
@@ -249,10 +258,14 @@ export const journalRoutes: FastifyPluginAsync = async (app) => {
 
   app.get(
     '/companies/:companyId/trial-balance',
-    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    { config: { auth: { mode: 'company', scope: 'branch', permission: 'VIEW_REPORTS' } } },
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(trialBalanceQuerySchema, request.query);
+      assertDimensions(
+        getAuth(request).company?.customRole,
+        query.branchScope === 'UNASSIGNED' ? null : query.branchId,
+      );
       return {
         trialBalance: await getTrialBalance(app.db, companyId, {
           ...(query.periodId ? { periodId: query.periodId } : {}),
@@ -267,10 +280,14 @@ export const journalRoutes: FastifyPluginAsync = async (app) => {
 
   app.get(
     '/companies/:companyId/trial-balance/:accountId',
-    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    { config: { auth: { mode: 'company', scope: 'branch', permission: 'VIEW_REPORTS' } } },
     async (request) => {
       const params = parseInput(trialBalanceAccountParams, request.params);
       const query = parseInput(trialBalanceQuerySchema, request.query);
+      assertDimensions(
+        getAuth(request).company?.customRole,
+        query.branchScope === 'UNASSIGNED' ? null : query.branchId,
+      );
       return getTrialBalanceAccount(app.db, params.companyId, params.accountId, {
         ...(query.periodId ? { periodId: query.periodId } : {}),
         ...(query.from ? { from: query.from } : {}),

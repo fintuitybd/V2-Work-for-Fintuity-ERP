@@ -35,6 +35,7 @@ import { jobRoutes } from './jobs/queue.ts';
 import { createJobWorker, type JobWorker } from './jobs/worker.ts';
 import { attachmentRoutes } from './routes/attachments.ts';
 import { createObjectStore, type ObjectStore } from './storage/objectStore.ts';
+import { customRoleRoutes } from './routes/customRoles.ts';
 import { organisationRoutes } from './routes/organisations.ts';
 import { healthRoutes } from './routes/health.ts';
 import { metaRoutes } from './routes/meta.ts';
@@ -156,6 +157,7 @@ export async function buildApp(options: BuildAppOptions) {
     config,
     ...(options.emailSender ? { emailSender: options.emailSender } : {}),
   });
+  await app.register(customRoleRoutes, { prefix: '/api/v1' });
   await app.register(companyRoutes, { prefix: '/api/v1' });
   await app.register(companySetupRoutes, { prefix: '/api/v1' });
   await app.register(accountRoutes, { prefix: '/api/v1' });

@@ -390,7 +390,7 @@ export function AppTopBar({
                   <p className="truncate text-[12px] text-ql-ink-muted">{auth.user?.email}</p>
                   {role ? (
                     <p className="mt-1 flex items-center gap-1.5 text-[12px] font-medium text-ql-accent">
-                      <ShieldCheck size={13} aria-hidden="true" /> {L(role.label_en, role.label_bn)}
+                      <ShieldCheck size={13} aria-hidden="true" /> {auth.activeCompany?.customRole?.name ?? L(role.label_en, role.label_bn)}
                     </p>
                   ) : null}
                 </div>

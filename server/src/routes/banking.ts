@@ -648,12 +648,12 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/bank-gl-requests/:requestId/approve',
-    { config: { auth: { mode: 'company', permission: 'APPROVE_HIGH_VALUE' } } },
+    { config: { auth: { mode: 'company', scope: 'amountApproval', permission: 'APPROVE_HIGH_VALUE' } } },
     async (request) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(requestParams, request.params);
-      return approveBankGlRequest(app.db, { ...ctx.audit, ...params });
+      return approveBankGlRequest(app.db, { scope: ctx.auth.company?.customRole, ...ctx.audit, ...params });
     },
   );
 

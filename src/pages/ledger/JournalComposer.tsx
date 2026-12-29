@@ -19,6 +19,7 @@ export function JournalComposer({
   accounts,
   periods,
   branches,
+  centers = [],
   initial,
   canPost,
   onSaved,
@@ -27,6 +28,7 @@ export function JournalComposer({
   companyId: string;
   accounts: SetupAccount[];
   periods: FiscalPeriod[];
+  centers?: Array<{ id: string; code: string; name: string }>;
   branches: Array<{ id: string; code: string; nameEn: string }>;
   initial: JournalDetail | null;
   canPost: boolean;
@@ -40,7 +42,12 @@ export function JournalComposer({
   const [branchId, setBranchId] = useState(initial?.branchId ?? '');
   const [narration, setNarration] = useState(initial?.narrationEn ?? '');
   const [attachmentReference, setAttachmentReference] = useState(initial?.attachmentReference ?? '');
-  const [lines, setLines] = useState<EditorLine[]>(() => (initial ? fromJournal(initial) : [blankLine(), blankLine()]));
+  const [lines, setLines] = useState<EditorLine[]>(() => initial
+    ? fromJournal(initial).map((line, index) => ({
+        ...line,
+        costCenter: centers.find((center) => center.id === initial.lines[index]?.costCenterId)?.code ?? line.costCenter,
+      }))
+    : [blankLine(), blankLine()]);
   const [busy, setBusy] = useState<'SAVE' | 'SUBMIT' | 'POST' | null>(null);
   const [pendingAction, setPendingAction] = useState<'SUBMIT' | 'POST' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -240,6 +247,7 @@ export function JournalComposer({
       partyReference: asOptional(line.partyReference),
       partyName: asOptional(line.partyName),
       costCenter: asOptional(line.costCenter),
+      costCenterId: centers.find((center) => center.code === line.costCenter.trim())?.id ?? null,
       projectCode: asOptional(line.projectCode),
       memo: asOptional(line.memo),
     })),
@@ -398,6 +406,9 @@ export function JournalComposer({
         </div>
       ) : null}
 
+      <datalist id="journal-cost-centers">
+        {centers.map((center) => <option key={center.id} value={center.code}>{center.name}</option>)}
+      </datalist>
       <JournalEntryGrid
         L={L}
         activeAccounts={activeAccounts}

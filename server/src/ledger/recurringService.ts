@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
+import { assertApprovalAmount } from '../auth/customRoles.ts';
 import { resolveCompanyAccess } from '../auth/access.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
@@ -503,6 +504,7 @@ export async function executeRecurringTemplate(
         );
       }
       const actorAccess = await resolveCompanyAccess(client, input.actorUserId, input.companyId);
+      assertApprovalAmount(actorAccess?.customRole, installmentPoisha);
       if (!actorAccess || !actorAccess.permissions.includes('APPROVE_HIGH_VALUE')) {
         throw new AppError(
           403,

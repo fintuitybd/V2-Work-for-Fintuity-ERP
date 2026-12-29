@@ -17,6 +17,8 @@ export type AuthRouteConfig =
   | {
       mode: 'company';
       companyParam?: string;
+      /** Opt in only when the handler validates the corresponding resource. */
+      scope?: 'reference' | 'journal' | 'branch' | 'documentApproval' | 'amountApproval';
       permission?: Permission;
       anyPermissions?: readonly Permission[];
       csrf?: boolean;

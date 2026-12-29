@@ -92,16 +92,20 @@ function context(request: Parameters<typeof getAuth>[0]) {
 }
 
 export const accountRoutes: FastifyPluginAsync = async (app) => {
-  app.get('/companies/:companyId/accounts', { config: { auth: { mode: 'company' } } }, async (request) => {
-    const { companyId } = parseInput(companyParams, request.params);
-    const query = parseInput(listQuery, request.query);
-    const accounts = await listAccounts(app.db, companyId, {
-      includeInactive: query.includeInactive === 'true',
-      ...(query.search ? { search: query.search } : {}),
-      ...(query.type ? { type: query.type } : {}),
-    });
-    return { accounts };
-  });
+  app.get(
+    '/companies/:companyId/accounts',
+    { config: { auth: { mode: 'company', scope: 'reference' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const query = parseInput(listQuery, request.query);
+      const accounts = await listAccounts(app.db, companyId, {
+        includeInactive: query.includeInactive === 'true',
+        ...(query.search ? { search: query.search } : {}),
+        ...(query.type ? { type: query.type } : {}),
+      });
+      return { accounts };
+    },
+  );
 
   app.get('/companies/:companyId/accounts/import-template', { config: { auth: { mode: 'company' } } }, async () => ({
     filename: 'chart-of-accounts-template.csv',

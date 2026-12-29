@@ -1,3 +1,5 @@
+import { assertApprovalAmount } from '../auth/customRoles.ts';
+import type { RoleScopes } from '../auth/permissions.ts';
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { AppError } from '../errors.ts';
@@ -1350,7 +1352,7 @@ export async function submitBankGlRequest(
 
 export async function approveBankGlRequest(
   pool: Pool,
-  input: BankingAuditContext & { requestId: string },
+  input: BankingAuditContext & { scope?: RoleScopes | undefined; requestId: string },
 ): Promise<{ request: BankGlRequestDto; journalId: string }> {
   return withTransaction(pool, async (client) => {
     const request = await client.query<{
@@ -1371,6 +1373,7 @@ export async function approveBankGlRequest(
     );
     const row = request.rows[0];
     if (!row) throw new AppError(404, 'BANK_GL_REQUEST_NOT_FOUND', 'Create-GL request not found.');
+    assertApprovalAmount(input.scope, BigInt(row.amount_poisha));
     if (row.status === 'POSTED') {
       if (row.approved_by === input.actorUserId) {
         return {

@@ -94,6 +94,12 @@ export async function updateMembership(pool: Pool, input: UpdateMembershipInput,
         WHERE id = $1`,
       [target.id, nextRole, nextStatus],
     );
+    if (nextRole !== target.role && (nextRole === 'OWNER' || nextRole === 'ADMIN')) {
+      await client.query(
+        'UPDATE company_memberships SET custom_role_id=NULL WHERE membership_id=$1 AND organisation_id=$2 AND custom_role_id IS NOT NULL',
+        [target.id, input.actor.organisationId],
+      );
+    }
     let companyMembershipsRevoked = 0;
     if (nextStatus === 'REMOVED') {
       const revokedCompanies = await client.query(
@@ -257,13 +263,22 @@ export async function upsertCompanyGrant(
        ON CONFLICT (membership_id, company_id)
        DO UPDATE SET
          role_override = EXCLUDED.role_override,
+         custom_role_id = CASE WHEN company_memberships.status='ACTIVE' AND $6::boolean
+                               THEN company_memberships.custom_role_id END,
          status = 'ACTIVE',
          granted_by = EXCLUDED.granted_by,
          revoked_at = NULL,
          revoked_by = NULL,
          updated_at = now()
        RETURNING id`,
-      [input.actor.organisationId, input.companyId, target.id, nextRoleOverride, input.actorUserId],
+      [
+        input.actor.organisationId,
+        input.companyId,
+        target.id,
+        nextRoleOverride,
+        input.actorUserId,
+        input.roleOverride === undefined,
+      ],
     );
     const grantId = upserted.rows[0]!.id;
     const computedEffectiveRole = effectiveRole(target.role, nextRoleOverride);

@@ -58,6 +58,7 @@ export interface AuthCompany {
   status: string;
   role: ServerRole;
   permissions: ServerPermission[];
+  customRole?: { id: string; name: string; allowedBranchIds: string[] | null; allowedCostCenterIds: string[] | null; maxApprovalAmountMinor: string | null };
   explicitScope: boolean;
 }
 

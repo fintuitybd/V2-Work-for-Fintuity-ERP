@@ -9,6 +9,7 @@ import { DataTableContainer } from '../components/ui/DataTable';
 import { localized, type Locale } from '../core/i18n';
 import { humanizeEnumLabel } from '../components/ui/WorkstationVisuals';
 import { usePreferences } from '../preferences/AppPreferences';
+import {CompanyRoleBuilder} from './CompanyRoleBuilder';
 import { PageHeader } from '../shell/PageHeader';
 
 type PendingAction =
@@ -297,6 +298,7 @@ export default function TeamAccessPage({ initialMembers }: { initialMembers?: Te
         </div>
       ) : null}
 
+      {auth.activeCompany?.permissions.includes('MANAGE_USERS_AND_ORG') && <CompanyRoleBuilder key={auth.activeCompany.id} company={auth.activeCompany} members={members} locale={locale}/>}
       <section className="ql-card p-5 sm:p-6">
         <h2 className="text-[16px] font-semibold text-ql-ink">{L('Invite teammate', 'সহকর্মী আমন্ত্রণ')}</h2>
         <form onSubmit={invite} className="mt-4 grid gap-4 lg:grid-cols-[1.2fr_0.8fr_1.6fr_auto] lg:items-end">

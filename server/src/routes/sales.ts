@@ -423,7 +423,7 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/sales/documents/:documentId/approve',
-    { config: { auth: { mode: 'company', permission: 'APPROVE_HIGH_VALUE' } } },
+    { config: { auth: { mode: 'company', scope: 'documentApproval', permission: 'APPROVE_HIGH_VALUE' } } },
     async (request) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
@@ -431,6 +431,7 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
       const body = parseInput(approveSchema, request.body ?? {});
       return {
         document: await approveSalesDocument(app.db, {
+          scope: ctx.auth.company?.customRole,
           ...ctx.audit,
           companyId: params.companyId,
           documentId: params.documentId,

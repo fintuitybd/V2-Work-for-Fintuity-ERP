@@ -1,3 +1,5 @@
+import { assertApprovalAmount } from '../auth/customRoles.ts';
+import type { RoleScopes } from '../auth/permissions.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
@@ -1820,6 +1822,7 @@ export async function getPurchasePaymentApproval(
 export async function approvePurchasePayment(
   pool: Pool,
   input: PurchaseAuditContext & {
+    scope?: RoleScopes | undefined;
     companyId: string;
     approvalRequestId: string;
     reason?: string | null;
@@ -1855,6 +1858,7 @@ export async function approvePurchasePayment(
     );
     const request = result.rows[0];
     if (!request) throw new AppError(404, 'PURCHASE_PAYMENT_APPROVAL_NOT_FOUND', 'Payment approval request not found.');
+    assertApprovalAmount(input.scope, BigInt(request.allocated_poisha));
     if (request.status === 'POSTED' && request.payment_id) {
       return paymentById(client, input.companyId, request.payment_id);
     }

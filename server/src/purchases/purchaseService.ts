@@ -1,3 +1,5 @@
+import { assertDimensions, assertApprovalAmount } from '../auth/customRoles.ts';
+import type { RoleScopes } from '../auth/permissions.ts';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
@@ -2129,10 +2131,17 @@ export async function getPurchaseDocument(
 
 export async function approvePurchaseDocument(
   pool: Pool,
-  input: PurchaseAuditContext & { companyId: string; documentId: string; reason?: string | null },
+  input: PurchaseAuditContext & {
+    scope?: RoleScopes | undefined;
+    companyId: string;
+    documentId: string;
+    reason?: string | null;
+  },
 ): Promise<PurchaseDocumentDto> {
   return withTransaction(pool, async (client) => {
     const row = await loadDocumentRow(client, input.companyId, input.documentId, true);
+    assertDimensions(input.scope, row.branch_id);
+    assertApprovalAmount(input.scope, BigInt(row.gross_poisha));
     if (row.status !== 'DRAFT') {
       throw new AppError(409, 'PURCHASE_DOCUMENT_NOT_DRAFT', 'Only a draft purchase document can be approved.');
     }

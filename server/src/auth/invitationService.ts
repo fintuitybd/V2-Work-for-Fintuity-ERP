@@ -611,6 +611,7 @@ export async function acceptInvitation(
          DO UPDATE SET
            status = 'ACTIVE',
            role_override = NULL,
+           custom_role_id = NULL,
            revoked_at = NULL,
            revoked_by = NULL,
            granted_by = EXCLUDED.granted_by,

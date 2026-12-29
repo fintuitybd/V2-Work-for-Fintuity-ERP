@@ -1,5 +1,5 @@
 import type { PilotScopeProfile } from '../config.ts';
-import type { Permission, Role } from './permissions.ts';
+import type { CustomRole, Permission, Role } from './permissions.ts';
 
 export interface UserRow {
   id: string;
@@ -31,6 +31,7 @@ export interface CompanyAccess {
   status: string;
   role: Role;
   permissions: readonly Permission[];
+  customRole?: CustomRole;
   explicitScope: boolean;
 }
 

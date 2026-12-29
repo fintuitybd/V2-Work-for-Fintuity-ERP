@@ -155,6 +155,7 @@ export function JournalEntryGrid({
                 </td>
                 <td>
                   <input
+                    list="journal-cost-centers"
                     value={line.costCenter}
                     onChange={(e) => setLine(line.key, 'costCenter', e.target.value)}
                     onKeyDown={(e) => handleCellKeyDown(index, 'costCenter', e)}

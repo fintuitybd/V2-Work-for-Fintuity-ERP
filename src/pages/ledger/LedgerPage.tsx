@@ -82,12 +82,13 @@ export default function LedgerPage() {
     queryKey: ['accounting', companyId, 'references'],
     enabled: Boolean(companyId),
     queryFn: async () => {
-      const [accounts, periods, branches] = await Promise.all([
+      const [accounts, periods, branches, centers] = await Promise.all([
         setupApi.accounts(companyId),
         setupApi.periods(companyId),
         masterApi.branches(companyId, false),
+        canPost ? ledgerApi.costCenters(companyId) : { costCenters: [] },
       ]);
-      return { accounts: accounts.accounts, periods: periods.periods, branches: branches.branches };
+      return { accounts: accounts.accounts, periods: periods.periods, branches: branches.branches, centers: centers.costCenters };
     },
   });
   const accounts = references.data?.accounts ?? [];
@@ -251,6 +252,7 @@ export default function LedgerPage() {
                 accounts={accounts}
                 periods={periods}
                 branches={branches}
+                centers={references.data?.centers ?? []}
                 initial={editMode ? (selectedJournal ?? null) : null}
                 canPost={canPost}
                 onSaved={(journal, message) => {

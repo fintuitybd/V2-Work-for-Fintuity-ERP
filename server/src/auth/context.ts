@@ -11,7 +11,7 @@ import { AppError } from '../errors.ts';
 import { resolveCompanyAccess, resolveOrganisationMembership } from './access.ts';
 import { writeAuditEvent } from './audit.ts';
 import { safeRequestPath } from '../redact.ts';
-import { isPermission } from './permissions.ts';
+import { hasDimensions, isPermission } from './permissions.ts';
 import { createPilotExclusionError, resolvePilotRouteExclusion } from './pilotScope.ts';
 import type { AuthRequestContext, AuthRouteConfig } from './routeConfig.ts';
 import { isSandboxIdentity, loadSandboxIdentity } from './sandbox.ts';
@@ -240,6 +240,15 @@ export function createAuthGuard(config: AppConfig, database: Pool) {
       await auditDenied(database, request, auth, 'company_membership_missing');
       throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
     }
+    const scope = company.customRole;
+    const handlesAmount =
+      routeConfig.scope === 'journal' ||
+      routeConfig.scope === 'documentApproval' ||
+      routeConfig.scope === 'amountApproval';
+    // An unpriced approval or an implicit high-value override must not bypass a cap.
+    if (scope?.maxApprovalAmountMinor != null && !handlesAmount && routeConfig.scope !== 'reference') {
+      company.permissions = company.permissions.filter((p) => p !== 'APPROVE_HIGH_VALUE');
+    }
     auth.company = company;
     auth.tenantContext = {
       companyId: company.id,
@@ -247,6 +256,19 @@ export function createAuthGuard(config: AppConfig, database: Pool) {
     };
     auth.role = company.role;
     auth.permissions = company.permissions;
+    if (
+      hasDimensions(scope) &&
+      routeConfig.scope !== 'reference' &&
+      routeConfig.scope !== 'journal' &&
+      !(!scope?.allowedCostCenterIds && (routeConfig.scope === 'branch' || routeConfig.scope === 'documentApproval'))
+    ) {
+      await auditDenied(database, request, auth, 'unsupported_dimensions');
+      throw new AppError(
+        403,
+        'DIMENSION_SCOPE_REQUIRED',
+        'This operation requires access beyond your assigned dimensions.',
+      );
+    }
     const companyExclusion = resolvePilotRouteExclusion(pilotProfile, request.routeOptions.url, params);
     if (companyExclusion) {
       await auditDenied(database, request, auth, `pilot_scope_excluded:${companyExclusion.exclusionId}`);

@@ -33,6 +33,7 @@ export interface JournalLine {
   partyReference: string | null;
   partyName: string | null;
   costCenter: string | null;
+  costCenterId?: string | null;
   projectCode: string | null;
   memo: string | null;
 }
@@ -125,6 +126,7 @@ export interface JournalLineInput {
   partyReference?: string | null;
   partyName?: string | null;
   costCenter?: string | null;
+  costCenterId?: string | null;
   projectCode?: string | null;
   memo?: string | null;
 }
@@ -460,6 +462,8 @@ function queryString(values: object): string {
 }
 
 export const ledgerApi = {
+  costCenters: (companyId: string) =>
+    apiRequest<{ costCenters: Array<{ id: string; code: string; name: string }> }>(`/companies/${companyId}/cost-centers`),
   journals: (companyId: string, filters: JournalListFilters = {}) =>
     apiRequest<{
       entries: JournalSummary[];

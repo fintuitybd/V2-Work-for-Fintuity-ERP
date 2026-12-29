@@ -250,10 +250,14 @@ export const companySetupRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  app.get('/companies/:companyId/periods', { config: { auth: { mode: 'company' } } }, async (request) => {
-    const { companyId } = parseInput(companyParams, request.params);
-    return { periods: await listPeriods(app.db, companyId) };
-  });
+  app.get(
+    '/companies/:companyId/periods',
+    { config: { auth: { mode: 'company', scope: 'reference' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      return { periods: await listPeriods(app.db, companyId) };
+    },
+  );
 
   app.get('/companies/:companyId/periods/resolve', { config: { auth: { mode: 'company' } } }, async (request) => {
     const { companyId } = parseInput(companyParams, request.params);

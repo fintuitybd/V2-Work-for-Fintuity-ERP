@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { assertApprovalAmount } from '../auth/customRoles.ts';
+import type { RoleScopes } from '../auth/permissions.ts';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
@@ -308,6 +310,7 @@ export interface PayrollRunDto<TLine = PayrollRunLineDto> {
 }
 
 export interface CreateEmployeeInput {
+  includeSensitivePii?: boolean;
   companyId: string;
   userId: string;
   branchId?: string | null;
@@ -341,6 +344,7 @@ export interface UpdateEmployeeInput extends Partial<CreateEmployeeInput> {
 }
 
 export interface ComputePayrollInput {
+  includeSensitivePii?: boolean;
   companyId: string;
   userId: string;
   periodId: string;
@@ -617,9 +621,7 @@ export function formatBeftn128Record(line: {
 // Database Mapping Helpers
 // -----------------------------------------------------------------------------
 
-function mapEmployee(row: any): PayrollEmployeeDto;
-function mapEmployee(row: any, includeSensitivePii: boolean): PayrollEmployeeViewDto;
-function mapEmployee(row: any, includeSensitivePii = true): PayrollEmployeeViewDto {
+function mapEmployee(row: any, includeSensitivePii = false): PayrollEmployeeViewDto {
   const base: Omit<RedactedPayrollEmployeeDto, 'piiRedacted'> = {
     id: row.id,
     companyId: row.company_id,
@@ -1203,21 +1205,11 @@ async function resolvePayrollFundingAccount(
 export async function listEmployees(
   database: Queryable,
   companyId: string,
-  options?: { status?: string; branchId?: string },
-): Promise<PayrollEmployeeDto[]>;
-export async function listEmployees(
-  database: Queryable,
-  companyId: string,
-  options: { status?: string; branchId?: string; includeSensitivePii: boolean },
-): Promise<PayrollEmployeeViewDto[]>;
-export async function listEmployees(
-  database: Queryable,
-  companyId: string,
   options: { status?: string; branchId?: string; includeSensitivePii?: boolean } = {},
 ): Promise<PayrollEmployeeViewDto[]> {
   const conditions = ['company_id = $1'];
   const values: any[] = [companyId];
-  const includeSensitivePii = options.includeSensitivePii ?? true;
+  const includeSensitivePii = options.includeSensitivePii ?? false;
 
   if (options.status) {
     values.push(options.status);
@@ -1248,28 +1240,17 @@ export async function getEmployee(
   database: Queryable,
   companyId: string,
   employeeId: string,
-): Promise<PayrollEmployeeDto | null>;
-export async function getEmployee(
-  database: Queryable,
-  companyId: string,
-  employeeId: string,
-  options: { includeSensitivePii: boolean },
-): Promise<PayrollEmployeeViewDto | null>;
-export async function getEmployee(
-  database: Queryable,
-  companyId: string,
-  employeeId: string,
   options: { includeSensitivePii?: boolean } = {},
 ): Promise<PayrollEmployeeViewDto | null> {
   const result = await database.query(`SELECT * FROM payroll_employees WHERE company_id = $1 AND id = $2`, [
     companyId,
     employeeId,
   ]);
-  const includeSensitivePii = options.includeSensitivePii ?? true;
+  const includeSensitivePii = options.includeSensitivePii ?? false;
   return result.rows[0] ? mapEmployee(result.rows[0], includeSensitivePii) : null;
 }
 
-export async function createEmployee(pool: Pool, input: CreateEmployeeInput): Promise<PayrollEmployeeDto> {
+export async function createEmployee(pool: Pool, input: CreateEmployeeInput): Promise<PayrollEmployeeViewDto> {
   return withTransaction(pool, async (client) => {
     if (input.idempotencyKey) {
       const priorAudit = await client.query<{ entity_id: string }>(
@@ -1283,7 +1264,9 @@ export async function createEmployee(pool: Pool, input: CreateEmployeeInput): Pr
         [input.companyId, input.idempotencyKey],
       );
       if (priorAudit.rows[0]?.entity_id) {
-        const replayed = await getEmployee(client, input.companyId, priorAudit.rows[0].entity_id);
+        const replayed = await getEmployee(client, input.companyId, priorAudit.rows[0].entity_id, {
+          includeSensitivePii: input.includeSensitivePii ?? false,
+        });
         if (replayed) return replayed;
       }
     }
@@ -1334,7 +1317,7 @@ export async function createEmployee(pool: Pool, input: CreateEmployeeInput): Pr
       ],
     );
 
-    const emp = mapEmployee(res.rows[0]);
+    const emp = mapEmployee(res.rows[0], input.includeSensitivePii);
     const orgId = await getCompanyOrgId(client, input.companyId);
     await writeAuditEvent(client, {
       organisationId: orgId,
@@ -1353,7 +1336,7 @@ export async function createEmployee(pool: Pool, input: CreateEmployeeInput): Pr
   });
 }
 
-export async function updateEmployee(pool: Pool, input: UpdateEmployeeInput): Promise<PayrollEmployeeDto> {
+export async function updateEmployee(pool: Pool, input: UpdateEmployeeInput): Promise<PayrollEmployeeViewDto> {
   return withTransaction(pool, async (client) => {
     const existing = await client.query(
       `SELECT * FROM payroll_employees WHERE company_id = $1 AND id = $2 FOR UPDATE`,
@@ -1427,7 +1410,7 @@ export async function updateEmployee(pool: Pool, input: UpdateEmployeeInput): Pr
       ],
     );
 
-    const emp = mapEmployee(updated.rows[0]);
+    const emp = mapEmployee(updated.rows[0], input.includeSensitivePii);
     const orgId = await getCompanyOrgId(client, input.companyId);
     await writeAuditEvent(client, {
       organisationId: orgId,
@@ -1533,7 +1516,18 @@ export async function getPayrollRun(
   return mapRun(runRes.rows[0], lines, disbursements);
 }
 
-export async function computeOrSavePayrollDraft(pool: Pool, input: ComputePayrollInput): Promise<PayrollRunDto> {
+export async function computeOrSavePayrollDraft(
+  pool: Pool,
+  input: ComputePayrollInput & { includeSensitivePii: true },
+): Promise<PayrollRunDto>;
+export async function computeOrSavePayrollDraft(
+  pool: Pool,
+  input: ComputePayrollInput,
+): Promise<PayrollRunDto<PayrollRunLineViewDto>>;
+export async function computeOrSavePayrollDraft(
+  pool: Pool,
+  input: ComputePayrollInput,
+): Promise<PayrollRunDto<PayrollRunLineViewDto>> {
   return withTransaction(pool, async (client) => {
     // 1. Period verification
     const periodRes = await client.query(
@@ -1850,7 +1844,9 @@ export async function computeOrSavePayrollDraft(pool: Pool, input: ComputePayrol
       },
     });
 
-    const fullRun = await getPayrollRun(client, input.companyId, runId, { includeSensitivePii: true });
+    const fullRun = await getPayrollRun(client, input.companyId, runId, {
+      includeSensitivePii: input.includeSensitivePii ?? false,
+    });
     return fullRun!;
   });
 }
@@ -1858,6 +1854,7 @@ export async function computeOrSavePayrollDraft(pool: Pool, input: ComputePayrol
 export async function approvePayrollRun(
   pool: Pool,
   input: {
+    scope?: RoleScopes | undefined;
     companyId: string;
     runId: string;
     userId: string;
@@ -1866,12 +1863,18 @@ export async function approvePayrollRun(
   },
 ): Promise<PayrollRunDto<PayrollRunLineViewDto>> {
   return withTransaction(pool, async (client) => {
-    const runRes = await client.query<{ id: string; status: string; created_by: string | null }>(
-      `SELECT id, status, created_by FROM payroll_runs WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    const runRes = await client.query<{
+      id: string;
+      status: string;
+      created_by: string | null;
+      total_gross_poisha: string;
+    }>(
+      `SELECT id, status, created_by,total_gross_poisha::text FROM payroll_runs WHERE company_id = $1 AND id = $2 FOR UPDATE`,
       [input.companyId, input.runId],
     );
     if (!runRes.rows[0]) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
     const run = runRes.rows[0];
+    if (input.scope?.maxApprovalAmountMinor != null) assertApprovalAmount(input.scope, BigInt(run.total_gross_poisha));
 
     if (input.idempotencyKey) {
       const priorAudit = await client.query<{

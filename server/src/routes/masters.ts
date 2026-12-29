@@ -402,13 +402,31 @@ export const masterDataRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  app.get('/companies/:companyId/branches', { config: { auth: { mode: 'company' } } }, async (request) => {
-    const { companyId } = parseInput(companyParams, request.params);
-    const query = parseInput(z.object({ includeInactive: z.enum(['true', 'false']).optional() }), request.query);
-    return {
-      branches: await listBranches(app.db, companyId, { includeInactive: query.includeInactive === 'true' }),
-    };
-  });
+  app.get(
+    '/companies/:companyId/cost-centers',
+    { config: { auth: { mode: 'company', scope: 'reference', anyPermissions: ['POST_TO_GL', 'VIEW_REPORTS'] } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const allowed = getAuth(request).company?.customRole?.allowedCostCenterIds;
+      const { rows } = await app.db.query(
+        'SELECT id,code,name_en AS name FROM cost_centers WHERE company_id=$1 AND is_active AND ($2::uuid[] IS NULL OR id=ANY($2)) ORDER BY code',
+        [companyId, allowed ?? null],
+      );
+      return { costCenters: rows };
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/branches',
+    { config: { auth: { mode: 'company', scope: 'reference' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const query = parseInput(z.object({ includeInactive: z.enum(['true', 'false']).optional() }), request.query);
+      const allowed = getAuth(request).company?.customRole?.allowedBranchIds;
+      const branches = await listBranches(app.db, companyId, { includeInactive: query.includeInactive === 'true' });
+      return { branches: allowed ? branches.filter((b) => allowed.includes(b.id)) : branches };
+    },
+  );
 
   app.post(
     '/companies/:companyId/branches',

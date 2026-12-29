@@ -1,7 +1,8 @@
 import type { Pool, PoolClient } from 'pg';
 import type { PilotScopeProfile } from '../config.ts';
 import type { Permission, Role } from './permissions.ts';
-import { effectiveRole, isRole, permissionsForRole } from './permissions.ts';
+import { loadAssignedRole } from './customRoles.ts';
+import { customPermissions, effectiveRole, isRole, permissionsForRole } from './permissions.ts';
 import { EXCLUDED_UI_SECTIONS_BY_PROFILE } from './pilotScope.ts';
 import type { CompanyAccess, CompanyMemberSummary, InvitationSummary, MembershipContext, UserRow } from './types.ts';
 
@@ -17,6 +18,7 @@ interface CompanyRow {
   tin: string | null;
   bin: string | null;
   company_status: string;
+  custom_role_id: string | null;
   effective_role: string | null;
   explicit_scope: boolean;
 }
@@ -28,7 +30,7 @@ const COMPANY_SELECT = `
          m.role AS membership_role,
          c.id AS company_id, c.legal_name, c.trade_name, c.entity_type, c.tin, c.bin,
          c.status AS company_status,
-         COALESCE(cm.role_override, m.role) AS effective_role,
+         cm.custom_role_id, COALESCE(cm.role_override, m.role) AS effective_role,
          (cm.id IS NOT NULL) AS explicit_scope
     FROM memberships m
     JOIN organisations o ON o.id = m.organisation_id
@@ -37,8 +39,15 @@ const COMPANY_SELECT = `
       ON cm.membership_id = m.id AND cm.company_id = c.id
 `;
 
-function mapCompany(row: CompanyRow): CompanyAccess {
-  const role: Role = isRole(row.effective_role) ? row.effective_role : 'AUDITOR';
+async function mapCompany(database: Queryable, row: CompanyRow): Promise<CompanyAccess> {
+  const customRole = row.custom_role_id
+    ? await loadAssignedRole(
+        database,
+        { companyId: row.company_id, organisationId: row.organisation_id },
+        row.custom_role_id,
+      )
+    : undefined;
+  const role: Role = customRole?.preset ?? (isRole(row.effective_role) ? row.effective_role : 'AUDITOR');
   return {
     id: row.company_id,
     organisationId: row.organisation_id,
@@ -50,7 +59,8 @@ function mapCompany(row: CompanyRow): CompanyAccess {
     bin: row.bin,
     status: row.company_status,
     role,
-    permissions: permissionsForRole(role),
+    ...(customRole ? { customRole } : {}),
+    permissions: customRole ? customPermissions(customRole.preset, customRole.overrides) : permissionsForRole(role),
     explicitScope: row.explicit_scope,
   };
 }
@@ -128,7 +138,9 @@ export async function listAccessibleCompanies(database: Queryable, userId: strin
       ORDER BY o.name ASC, c.legal_name ASC`,
     [userId],
   );
-  return result.rows.map(mapCompany);
+  const companies: CompanyAccess[] = [];
+  for (const row of result.rows) companies.push(await mapCompany(database, row));
+  return companies;
 }
 
 export async function resolveOrganisationMembership(
@@ -189,7 +201,7 @@ export async function resolveCompanyAccess(
     [userId, companyId],
   );
   const row = result.rows[0];
-  return row ? mapCompany(row) : null;
+  return row ? mapCompany(database, row) : null;
 }
 
 export function permissionsForCompany(company: CompanyAccess | null): readonly Permission[] {

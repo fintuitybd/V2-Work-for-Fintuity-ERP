@@ -1,3 +1,5 @@
+import { assertDimensions, assertApprovalAmount } from '../auth/customRoles.ts';
+import type { RoleScopes } from '../auth/permissions.ts';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
@@ -1823,10 +1825,17 @@ export async function updateSalesDraft(
 
 export async function approveSalesDocument(
   pool: Pool,
-  input: SalesAuditContext & { companyId: string; documentId: string; reason?: string | null },
+  input: SalesAuditContext & {
+    scope?: RoleScopes | undefined;
+    companyId: string;
+    documentId: string;
+    reason?: string | null;
+  },
 ): Promise<SalesDocumentDto> {
   return withTransaction(pool, async (client) => {
     const row = await loadDocumentRow(client, input.companyId, input.documentId, true);
+    assertDimensions(input.scope, row.branch_id);
+    assertApprovalAmount(input.scope, BigInt(row.gross_poisha));
     if (row.doc_type === 'SALES_QUOTATION' || row.doc_type === 'PROFORMA_INVOICE') {
       throw new AppError(
         409,

@@ -195,6 +195,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       const { audit } = context(request);
 
       const employee = await createEmployee(app.db, {
+        includeSensitivePii: getAuth(request).permissions.includes('VIEW_PAYROLL_PII'),
         companyId,
         userId: audit.userId,
         idempotencyKey,
@@ -214,6 +215,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const { audit } = context(request);
 
     const employee = await updateEmployee(app.db, {
+      includeSensitivePii: getAuth(request).permissions.includes('VIEW_PAYROLL_PII'),
       id: employeeId,
       companyId,
       userId: audit.userId,
@@ -272,6 +274,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       const { audit } = context(request);
 
       const run = await computeOrSavePayrollDraft(app.db, {
+        includeSensitivePii: getAuth(request).permissions.includes('VIEW_PAYROLL_PII'),
         companyId,
         userId: audit.userId,
         periodId: body.periodId,
@@ -290,7 +293,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 8. Approve Payroll Run (Maker-Checker)
   app.post(
     '/companies/:companyId/payroll/runs/:runId/approve',
-    { config: { auth: { mode: 'company', permission: 'APPROVE_HIGH_VALUE' } } },
+    { config: { auth: { mode: 'company', scope: 'amountApproval', permission: 'APPROVE_HIGH_VALUE' } } },
     async (request) => {
       requireVerifiedEmail(request);
       const { companyId, runId } = parseInput(runParams, request.params);
@@ -298,6 +301,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       const { auth, audit } = context(request);
 
       const run = await approvePayrollRun(app.db, {
+        scope: auth.company?.customRole,
         companyId,
         runId,
         userId: audit.userId,

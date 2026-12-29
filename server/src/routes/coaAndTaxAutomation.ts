@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
-import { hasPermission, isRole } from '../auth/permissions.ts';
+
 import { truncateUserAgent } from '../auth/tokens.ts';
 
 function requireVerifiedEmail(auth: ReturnType<typeof getAuth>): void {
@@ -160,9 +160,7 @@ export const coaAndTaxAutomationRoutes: FastifyPluginAsync = async (app) => {
         `SELECT industry FROM companies WHERE id = $1`,
         [params.companyId],
       );
-      const canManageCompanySettings = Boolean(
-        auth.role && isRole(auth.role) && hasPermission(auth.role, 'MANAGE_COMPANY_SETTINGS'),
-      );
+      const canManageCompanySettings = Boolean(auth.permissions.includes('MANAGE_COMPANY_SETTINGS'));
       return preloadCoaForCompany(app.db, {
         companyId: params.companyId,
         organisationId: auth.company!.organisationId,

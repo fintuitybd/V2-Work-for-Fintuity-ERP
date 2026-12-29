@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import { listAccessibleCompanies, resolveCompanyAccess } from '../auth/access.ts';
+import { hasDimensions } from '../auth/permissions.ts';
 import type { CompanyAccess } from '../auth/types.ts';
 import { runWithTenantAsyncContext, withReadOnlySnapshot } from '../db/transaction.ts';
 
@@ -45,7 +46,8 @@ async function loadClient(
         organisationName: company.organisationName,
         role: company.role,
       };
-      if (!company.permissions.includes('VIEW_REPORTS')) return { ...base, reporting: null };
+      if (hasDimensions(company.customRole) || !company.permissions.includes('VIEW_REPORTS'))
+        return { ...base, reporting: null };
 
       const { rows: periods } = await client.query<CloseStatus>(
         `SELECT p.id AS "periodId", p.code AS "periodCode", p.end_date::text AS "periodEnd",

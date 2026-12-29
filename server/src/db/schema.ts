@@ -106,6 +106,42 @@ export const companies = pgTable(
   ],
 );
 
+export const roles = pgTable(
+  'roles',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    preset: text('preset').notNull(),
+    allowedBranchIds: uuid('allowed_branch_ids').array(),
+    allowedCostCenterIds: uuid('allowed_cost_center_ids').array(),
+    maxApprovalAmountMinor: bigint('max_approval_amount_minor', { mode: 'bigint' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique().on(table.companyId, table.id),
+    uniqueIndex('roles_name_idx').on(table.companyId, sql`lower(${table.name})`),
+  ],
+);
+
+export const rolePermissions = pgTable(
+  'role_permissions',
+  {
+    companyId: uuid('company_id').notNull(),
+    roleId: uuid('role_id').notNull(),
+    permission: text('permission').notNull(),
+    granted: boolean('granted').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.companyId, table.roleId, table.permission] }),
+    foreignKey({ columns: [table.companyId, table.roleId], foreignColumns: [roles.companyId, roles.id] }).onDelete(
+      'cascade',
+    ),
+  ],
+);
+
 export const companyMemberships = pgTable(
   'company_memberships',
   {
@@ -120,6 +156,7 @@ export const companyMemberships = pgTable(
       .notNull()
       .references(() => memberships.id, { onDelete: 'restrict' }),
     roleOverride: text('role_override'),
+    customRoleId: uuid('custom_role_id'),
     status: text('status').notNull().default('ACTIVE'),
     grantedBy: uuid('granted_by').references(() => users.id, { onDelete: 'restrict' }),
     revokedAt: timestamp('revoked_at', { withTimezone: true, mode: 'date' }),
@@ -128,6 +165,11 @@ export const companyMemberships = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
   (table) => [
+    foreignKey({
+      name: 'company_memberships_custom_role_fk',
+      columns: [table.companyId, table.customRoleId],
+      foreignColumns: [roles.companyId, roles.id],
+    }),
     unique('company_memberships_membership_company_unique').on(table.membershipId, table.companyId),
     index('company_memberships_company_idx').on(table.companyId),
     index('company_memberships_organisation_idx').on(table.organisationId),
